@@ -23,29 +23,54 @@ const TOGGLE = '[data-e2e="repost-action-tag"]';
 const TAG = '[data-e2e="repost-tag"]';
 const ROW_ATTR = "data-cinema-mode-snap-row";
 
+// Sufijo de los mensajes de fin de corrida cuando quedaron items sin el tag
+// de compartido en su fila (no se clickearon). Espejo de noTagNote en
+// content.js; con n=0 no cambia nada.
+const NO_TAG_NOTE = {
+  es: (n) =>
+    n > 0
+      ? `${n} quedaron en la pestaña Compartidos, pero TikTok no les muestra el tag de compartido: no los toqué. ` +
+        "Revisalos a mano (recargá con F5 y abrilos). "
+      : "",
+  en: (n) =>
+    n > 0
+      ? `${n} are still in the Reposts tab, but TikTok shows no Reposted tag on them, so I left them untouched. ` +
+        "Check them manually (reload with F5 and open them). "
+      : ""
+};
 const MSG = {
   es: {
-    done: (r) =>
+    done: (r, n = 0) =>
       `Listo ✔ ${r} reposts eliminados. ` +
+      NO_TAG_NOTE.es(n) +
       "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
-    withPending: (r, p) =>
+    withPending: (r, p, n = 0) =>
       `Terminado: ${r} eliminados · ${p} no se pudieron (revisalos a mano). ` +
+      NO_TAG_NOTE.es(n) +
       "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
-    noneRemoved: (p) =>
+    noneRemoved: (p, n = 0) =>
       `No se pudo quitar ninguno: ${p} quedaron sin eliminar (revisalos a mano). ` +
+      NO_TAG_NOTE.es(n) +
       "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
     noneFound:
       "No encontré reposts para quitar. " +
+      "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
+    noneFoundNoTag: (n) =>
+      `No se pudo eliminar ninguno. ${NO_TAG_NOTE.es(n)}` +
       "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
     stopped: "Detenido. 0 reposts eliminados hasta ahora.",
     stoppedUnverified: "Detenido. 0 reposts eliminados hasta ahora. 1 sin confirmar: revisalos a mano."
   },
   en: {
-    done: (r) =>
+    done: (r, n = 0) =>
       `Done ✔ ${r} reposts removed. ` +
+      NO_TAG_NOTE.en(n) +
       "To re-check everything, reload the page (F5) before starting again.",
     noneFound:
       "Found no reposts to remove. " +
+      "To re-check everything, reload the page (F5) before starting again.",
+    noneFoundNoTag: (n) =>
+      `Couldn't remove any. ${NO_TAG_NOTE.en(n)}` +
       "To re-check everything, reload the page (F5) before starting again."
   }
 };
@@ -55,13 +80,15 @@ const UNVERIFIED_ES_1_1_1 =
   "(les hice un click y el repost siguió ahí; no los vuelvo a tocar). " +
   "Revisalos a mano: recargá la página (F5) para ver la lista real antes de iniciar de nuevo.";
 const UNVERIFIED = {
-  es: (r, u) =>
+  es: (r, u, n = 0) =>
     `Terminado: ${r} eliminados · ${u} sin confirmar ` +
     "(les hice un click y el repost siguió ahí; no los vuelvo a tocar). " +
+    NO_TAG_NOTE.es(n) +
     "Revisalos a mano: recargá la página (F5) para ver la lista real antes de iniciar de nuevo.",
-  en: (r, u) =>
+  en: (r, u, n = 0) =>
     `Finished: ${r} removed · ${u} unconfirmed ` +
     "(I clicked once and the repost stayed; I won't touch them again). " +
+    NO_TAG_NOTE.en(n) +
     "Check them by hand: reload the page (F5) to see the real list before starting again."
 };
 
@@ -232,7 +259,7 @@ test("an adjacent preloaded reposted row never fools verification or receives a 
 
   await start(h);
   const end = await runToEnd(h);
-  assert.equal(end.message, UNVERIFIED.es(2, 1));
+  assert.equal(end.message, UNVERIFIED.es(2, 1, 1));
   assert.deepEqual([end.removed, end.pending, end.unverified], [2, 0, 1]);
   assert.deepEqual(
     [s, a, b, c].map((it) => h.tiktok.toggleClicks(it.id)),
@@ -285,7 +312,7 @@ test("a not-reposted item (stale grid entry) gets zero clicks and is not counted
 
   await start(h);
   const end = await runToEnd(h);
-  assert.equal(end.message, MSG.es.done(1));
+  assert.equal(end.message, MSG.es.done(1, 1));
   assert.deepEqual([end.removed, end.pending, end.unverified], [1, 0, 0]);
   assert.equal(gridClicks(h, s.id), 1);
   assert.equal(h.tiktok.toggleClicks(s.id), 0);
@@ -444,9 +471,47 @@ for (const lang of ["es", "en"]) {
     const none = await profile(t, { items: repostItems(2).map((it) => ({ ...it, stale: true })), lang });
     await start(none, { lang });
     const noneEnd = await runToEnd(none);
-    assert.equal(noneEnd.message, MSG[lang].noneFound);
+    // Los dos items siguen en la grilla de Reposts, pero TikTok no les
+    // muestra el tag: nunca se dice "no encontré reposts" con la grilla
+    // todavía llena, y el mensaje tiene que nombrar los 2 sin tocar.
+    assert.equal(noneEnd.message, MSG[lang].noneFoundNoTag(2));
+    assert.ok(!noneEnd.message.includes(lang === "es" ? "No encontré reposts para quitar" : "Found no reposts to remove"));
     assert.deepEqual([noneEnd.removed, noneEnd.pending, noneEnd.unverified, noneEnd.finished], [0, 0, 0, true]);
     assert.equal(none.tiktok.toggleClicks(), 0);
+  });
+}
+
+for (const lang of ["es", "en"]) {
+  test(`end-of-run messages (${lang}): no-tag items (alreadyGone) are reported honestly, never as "no reposts to remove"`, async (t) => {
+    // (a) toda la grilla sin tag: termina, 0 eliminados, y el mensaje nombra
+    // la cantidad sin decir "no encontré reposts".
+    const allNoTag = await profile(t, { items: repostItems(3).map((it) => ({ ...it, stale: true })), lang });
+    await start(allNoTag, { lang });
+    const allNoTagEnd = await runToEnd(allNoTag);
+    assert.equal(allNoTagEnd.message, MSG[lang].noneFoundNoTag(3));
+    assert.ok(allNoTagEnd.message.includes("3"));
+    assert.ok(
+      !allNoTagEnd.message.includes(lang === "es" ? "No encontré reposts para quitar" : "Found no reposts to remove")
+    );
+    assert.deepEqual([allNoTagEnd.removed, allNoTagEnd.pending, allNoTagEnd.unverified, allNoTagEnd.finished], [
+      0,
+      0,
+      0,
+      true
+    ]);
+    assert.equal(allNoTag.tiktok.toggleClicks(), 0);
+
+    // (b) corrida mixta: uno se elimina, el otro no tiene tag. El mensaje
+    // tiene que mencionar ambos (eliminados y sin tag).
+    const [removedOne, noTagOne] = repostItems(2);
+    const mixed = await profile(t, { items: [removedOne, { ...noTagOne, stale: true }], lang });
+    await start(mixed, { lang });
+    const mixedEnd = await runToEnd(mixed);
+    assert.equal(mixedEnd.message, MSG[lang].done(1, 1));
+    assert.ok(mixedEnd.message.includes("1 "));
+    assert.deepEqual([mixedEnd.removed, mixedEnd.pending, mixedEnd.unverified, mixedEnd.finished], [1, 0, 0, true]);
+    assert.equal(mixed.tiktok.toggleClicks(removedOne.id), 1);
+    assert.equal(mixed.tiktok.toggleClicks(noTagOne.id), 0);
   });
 }
 

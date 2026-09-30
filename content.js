@@ -4,6 +4,23 @@
   if (window.__repostCleanerLoaded) return;
   window.__repostCleanerLoaded = true;
 
+  // Frase compartida para los mensajes de fin de corrida cuando quedaron
+  // items sin el tag de compartido (ver alreadyGone más abajo): nunca se
+  // clickearon, así que hay que avisarlo aparte de "eliminados" o
+  // "pendientes". Con n=0 devuelve "" y no cambia ningún mensaje existente.
+  const noTagNote = {
+    es: (n) =>
+      n > 0
+        ? `${n} quedaron en la pestaña Compartidos, pero TikTok no les muestra el tag de compartido: no los toqué. ` +
+          "Revisalos a mano (recargá con F5 y abrilos). "
+        : "",
+    en: (n) =>
+      n > 0
+        ? `${n} are still in the Reposts tab, but TikTok shows no Reposted tag on them, so I left them untouched. ` +
+          "Check them manually (reload with F5 and open them). "
+        : ""
+  };
+
   // El popup cambia el idioma con el mensaje SET_LANG; la elección queda
   // guardada en chrome.storage.local para persistir entre sesiones.
   const I18N = {
@@ -34,38 +51,48 @@
       // reintenta los que fallaron y saltea los que ya contó como eliminados.
       // Sin "✔" cuando quedan pendientes: terminar no es lo mismo que salir
       // bien, y el popup ya no lo muestra como "Completado".
-      doneWithPending: (r, p) =>
+      doneWithPending: (r, p, n = 0) =>
         `Terminado: ${r} eliminados · ${p} no se pudieron (revisalos a mano). ` +
+        noTagNote.es(n) +
         "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
       // Fin con 0 eliminados. Con pendientes fallaron todos (antes salía como
-      // "Listo ✔ 0 eliminados"); sin pendientes no encontró ninguno para quitar.
-      doneNoneRemoved: (p) =>
+      // "Listo ✔ 0 eliminados"); sin pendientes ni sin tag no encontró ninguno
+      // para quitar. Con n (sin tag) > 0 nunca se dice "no encontré reposts":
+      // la grilla sigue con items, solo que TikTok no les muestra el tag.
+      doneNoneRemoved: (p, n = 0) =>
         (p > 0
           ? `No se pudo quitar ninguno: ${p} quedaron sin eliminar (revisalos a mano). `
-          : "No encontré reposts para quitar. ") +
+          : n > 0
+            ? "No se pudo eliminar ninguno. "
+            : "No encontré reposts para quitar. ") +
+        noTagNote.es(n) +
         "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
-      done: (r) =>
+      done: (r, n = 0) =>
         `Listo ✔ ${r} reposts eliminados. ` +
+        noTagNote.es(n) +
         "Para volver a revisar todo, recargá la página (F5) antes de iniciar de nuevo.",
       // Sin confirmar: les salió el único click y el tag siguió en su fila.
       // No se reintentan nunca en esta página (el tag alterna: un segundo
       // click puede volver a agregar el repost), así que la única forma de
       // saber cómo quedaron es mirarlos a mano o recargar, porque la grilla
       // sigue mostrando lo ya quitado hasta una recarga.
-      doneUnverified: (r, p, u) =>
+      doneUnverified: (r, p, u, n = 0) =>
         `Terminado: ${r} eliminados` +
         (p > 0 ? ` · ${p} no se pudieron` : "") +
         ` · ${u} sin confirmar (les hice un click y el repost siguió ahí; no los vuelvo a tocar). ` +
+        noTagNote.es(n) +
         "Revisalos a mano: recargá la página (F5) para ver la lista real antes de iniciar de nuevo.",
       // Ya no hay "cadena": cada item se abre desde la grilla, se lee y se
       // cierra, porque el botón Siguiente ignora los clicks sintéticos.
       opening: (r) => `Abriendo el siguiente repost… (${r} eliminados)`,
       removing: (r) => `Quitando repost… (${r} eliminados)`,
       removedOk: (r) => `Repost eliminado ✔ (total: ${r})`,
-      // La fila del video no tiene el tag: ya no estaba compartido (quitado
-      // desde otro lado, o la grilla lo muestra de caché). No se clickea ni
-      // cuenta como eliminado.
-      alreadyGone: (r) => `Este ya no estaba compartido, lo salteo (${r} eliminados)`,
+      // La fila del video no tiene el tag: TikTok no se lo muestra, algo que
+      // contradice que el item siga en la grilla de Reposts (desync
+      // cliente/servidor, o la grilla atrasada). No es prueba de que ya se
+      // haya quitado, así que no se clickea (el tag es un toggle: un click de
+      // más podría volver a compartirlo) ni cuenta como eliminado.
+      alreadyGone: (r) => `TikTok no le muestra el tag de compartido a este; lo salteo sin tocarlo (${r} eliminados)`,
       unverifiedItem: (u) => `No pude confirmar esta baja; no lo vuelvo a tocar (${u} sin confirmar)`,
       toRescue: (p) => `No pude con este, va a la cola de repesca (${p} pendientes)`,
       rescuePass: (n, m) => `Repesca ${n}: reintentando ${m} video(s)…`,
@@ -95,26 +122,36 @@
       cantClosePlayer: () =>
         'Couldn\'t close the video player. Go back to the "Reposts" tab on your profile and hit Start again.',
       scrolling: () => "Looking for more reposts (scrolling)…",
-      doneWithPending: (r, p) =>
+      doneWithPending: (r, p, n = 0) =>
         `Finished: ${r} removed · ${p} couldn't be removed (check them manually). ` +
+        noTagNote.en(n) +
         "To re-check everything, reload the page (F5) before starting again.",
-      doneNoneRemoved: (p) =>
+      doneNoneRemoved: (p, n = 0) =>
         (p > 0
           ? `Couldn't remove any: ${p} left unremoved (check them manually). `
-          : "Found no reposts to remove. ") +
+          : n > 0
+            ? "Couldn't remove any. "
+            : "Found no reposts to remove. ") +
+        noTagNote.en(n) +
         "To re-check everything, reload the page (F5) before starting again.",
-      done: (r) =>
+      done: (r, n = 0) =>
         `Done ✔ ${r} reposts removed. ` +
+        noTagNote.en(n) +
         "To re-check everything, reload the page (F5) before starting again.",
-      doneUnverified: (r, p, u) =>
+      doneUnverified: (r, p, u, n = 0) =>
         `Finished: ${r} removed` +
         (p > 0 ? ` · ${p} couldn't be removed` : "") +
         ` · ${u} unconfirmed (I clicked once and the repost stayed; I won't touch them again). ` +
+        noTagNote.en(n) +
         "Check them by hand: reload the page (F5) to see the real list before starting again.",
       opening: (r) => `Opening the next repost… (${r} removed)`,
       removing: (r) => `Removing repost… (${r} removed)`,
       removedOk: (r) => `Repost removed ✔ (total: ${r})`,
-      alreadyGone: (r) => `This one was no longer reposted, skipping it (${r} removed)`,
+      // TikTok doesn't show the Reposted tag on this row, which contradicts
+      // the item still being in the grid (client/server desync or a lagging
+      // grid). Not proof it was removed, so it never gets clicked (the tag
+      // is a toggle) and never counts as removed.
+      alreadyGone: (r) => `TikTok doesn't show the Reposted tag on this one; skipping it untouched (${r} removed)`,
       unverifiedItem: (u) => `Couldn't confirm this removal; I won't touch it again (${u} unconfirmed)`,
       toRescue: (p) => `Couldn't remove this one, queued for rescue (${p} pending)`,
       rescuePass: (n, m) => `Rescue pass ${n}: retrying ${m} video(s)…`,
@@ -269,10 +306,14 @@
   // reclickean solos, porque un segundo click puede volver a agregar el
   // repost que el primero ya había quitado.
   let unverified = [];
-  // Items abiertos cuya fila ya no tenía el tag: no estaban compartidos (la
-  // grilla los muestra de caché, o se quitaron desde otro lado). Ni se
-  // clickean ni cuentan como eliminados; solo van al log del final.
+  // Items abiertos cuya fila no tiene el tag, aunque la grilla los sigue
+  // mostrando como reposts (desync cliente/servidor, o grilla atrasada): no
+  // es prueba de que ya se hayan quitado. Ni se clickean ni cuentan como
+  // eliminados. alreadyGone es el contador (para los mensajes en vivo) y
+  // noTagUrls guarda sus URLs (itemUrl) para el reporte del final, como
+  // unverified.
   let alreadyGone = 0;
+  let noTagUrls = [];
   // Todos los items a los que les salió un click al toggle desde que se
   // cargó la página. Nunca se vacía (ni al terminar, ni al Iniciar de
   // nuevo): solo una recarga lo borra, junto con la caché de la grilla.
@@ -823,6 +864,7 @@
     }
     unverified = [];
     alreadyGone = 0;
+    noTagUrls = [];
     removed = 0;
     rescued = 0;
     rescuePass = 0;
@@ -1076,6 +1118,7 @@
           }
           const pendientes = failedQueue.length;
           const sinConfirmar = unverified.length;
+          const sinTag = noTagUrls.length;
           if (pendientes > 0) {
             console.warn(
               "[TikTokRepostRemover] Quedaron sin borrar tras la repesca (IDs):",
@@ -1088,18 +1131,27 @@
               unverified
             );
           }
+          if (sinTag > 0) {
+            console.warn(
+              "[TikTokRepostRemover] Sin el tag de compartido en su fila (no se tocaron, siguen en la grilla, revisalos a mano):",
+              noTagUrls
+            );
+          }
           console.log(
             `[TikTokRepostRemover] Pasada terminada. removidos=${removed} rescatados=${rescued} ` +
-              `pendientes=${pendientes} sin_confirmar=${sinConfirmar} ya_no_estaban=${alreadyGone}`
+              `pendientes=${pendientes} sin_confirmar=${sinConfirmar} sin_tag=${sinTag}`
           );
           // Los sin confirmar van primero: son los que hay que mirar a mano,
           // y ni "Listo ✔" ni "no encontré reposts" pueden taparlos. Después,
           // 0 eliminados: si no, una corrida en la que fallaron todos
-          // terminaba con el mismo "Listo ✔" que una que salió bien.
-          if (sinConfirmar > 0) statusMessage = t("doneUnverified", removed, pendientes, sinConfirmar);
-          else if (removed === 0) statusMessage = t("doneNoneRemoved", pendientes);
-          else if (pendientes > 0) statusMessage = t("doneWithPending", removed, pendientes);
-          else statusMessage = t("done", removed);
+          // terminaba con el mismo "Listo ✔" que una que salió bien. Los sin
+          // tag (sinTag) se suman a cualquiera de los cuatro mensajes cuando
+          // n>0, y nunca dejan que se diga "no encontré reposts" con la
+          // grilla todavía llena.
+          if (sinConfirmar > 0) statusMessage = t("doneUnverified", removed, pendientes, sinConfirmar, sinTag);
+          else if (removed === 0) statusMessage = t("doneNoneRemoved", pendientes, sinTag);
+          else if (pendientes > 0) statusMessage = t("doneWithPending", removed, pendientes, sinTag);
+          else statusMessage = t("done", removed, sinTag);
           finished = true;
           running = false;
           break;
@@ -1144,9 +1196,13 @@
           );
           break;
         case "alreadyGone":
+          // Sigue en la grilla de Reposts pero su fila no tiene el tag: se
+          // guarda para el reporte del final (noTagUrls), igual que
+          // unverified, sin clickearlo ni contarlo como eliminado.
           alreadyGone++;
+          noTagUrls.push(itemUrl);
           statusMessage = t("alreadyGone", removed);
-          console.log("[TikTokRepostRemover] Ya no estaba compartido (su fila no tiene el tag):", itemUrl);
+          console.log("[TikTokRepostRemover] Sin el tag de compartido en su fila (no se clickea):", itemUrl);
           break;
         case "notReady":
           // El reproductor no mostró este item (no abrió, abrió otro, o su
