@@ -49,12 +49,13 @@ const cloneJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.
 // mover el reloj falso: setImmediate es el de Node, no el de la página.
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
-// Igual que chrome.storage.local: los callbacks llegan después, nunca en el
-// mismo tick, y lo guardado es una copia. notify(changes, "local") se llama
-// tras cada set()/remove() que cambie algo, como chrome.storage.onChanged,
-// para que el popup activando una licencia con la página abierta (o un test
-// que escriba storage.local directo) se vea reflejado por ese evento.
-function createStorageArea(initial, { notify } = {}) {
+// Igual que chrome.storage.local (y .sync): los callbacks llegan después,
+// nunca en el mismo tick, y lo guardado es una copia. notify(changes,
+// areaName) se llama tras cada set()/remove() que cambie algo, como
+// chrome.storage.onChanged, para que el popup activando una licencia con la
+// página abierta (o un test que escriba storage.local/.sync directo) se vea
+// reflejado por ese evento, con el areaName correcto ("local" o "sync").
+function createStorageArea(initial, { notify, areaName = "local" } = {}) {
   const data = cloneJson(initial || {}) || {};
   const writes = [];
   const later = (fn) => Promise.resolve().then(fn);
@@ -73,7 +74,7 @@ function createStorageArea(initial, { notify } = {}) {
     return out;
   };
   const fireChanges = (changes) => {
-    if (notify && Object.keys(changes).length > 0) later(() => notify(cloneJson(changes), "local"));
+    if (notify && Object.keys(changes).length > 0) later(() => notify(cloneJson(changes), areaName));
   };
   const area = {
     get(keys, callback) {
@@ -115,6 +116,18 @@ function createStorageArea(initial, { notify } = {}) {
   return { area, data, writes };
 }
 
+// chrome.storage.sync simulado como no disponible (sin cuenta de Chrome,
+// sync apagado, etc.): el objeto existe (hasSyncStorage() de content.js lo
+// ve), pero cada método tira. Dentro de una función async eso se vuelve un
+// rechazo, así que el try/catch de license.js y de content.js lo agarra
+// igual que un fetch real que fallara.
+function createUnavailableSyncArea() {
+  const unavailable = () => {
+    throw new Error("chrome.storage.sync unavailable");
+  };
+  return { get: unavailable, set: unavailable, remove: unavailable };
+}
+
 // Huecos de jsdom que Chrome sí tiene y que content.js usa: scroll de la
 // ventana y scrollIntoView. jsdom no hace layout, así que solo se registran;
 // el fixture de TikTok los envuelve para simular el scroll infinito.
@@ -148,6 +161,11 @@ async function loadContent(options = {}) {
     url = DEFAULT_URL,
     html = DEFAULT_HTML,
     storage = {},
+    // Semilla de chrome.storage.sync (T2b: espejo del contador de por vida y
+    // la licencia). true en syncUnavailable simula sync sin funcionar (sin
+    // cuenta de Chrome, apagado, etc.): existe pero cada método tira.
+    syncStorage = {},
+    syncUnavailable = false,
     now = DEFAULT_NOW,
     beforeLoad = null,
     contentPath = CONTENT_PATH,
@@ -214,7 +232,8 @@ async function loadContent(options = {}) {
       } catch (e) {}
     }
   };
-  const storageArea = createStorageArea(storage, { notify: notifyChanged });
+  const storageArea = createStorageArea(storage, { notify: notifyChanged, areaName: "local" });
+  const syncStorageArea = createStorageArea(syncStorage, { notify: notifyChanged, areaName: "sync" });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
   const listeners = [];
 
@@ -234,6 +253,7 @@ async function loadContent(options = {}) {
     },
     storage: {
       local: storageArea.area,
+      sync: syncUnavailable ? createUnavailableSyncArea() : syncStorageArea.area,
       onChanged: {
         addListener: (fn) => onChangedListeners.push(fn),
         removeListener: (fn) => {
@@ -352,6 +372,8 @@ async function loadContent(options = {}) {
     fixture,
     storage: storageArea.data,
     storageWrites: storageArea.writes,
+    syncStorage: syncStorageArea.data,
+    syncStorageWrites: syncStorageArea.writes,
     scrolls,
     logs,
     jsdomErrors,

@@ -877,7 +877,19 @@ function createTikTok(window, options = {}) {
 // Acepta las opciones de loadContent (url, storage, now, echo, contentPath)
 // y las de la página (DEFAULTS, más items / ownPosts / server).
 async function loadTikTok(options = {}) {
-  const { url, storage, now, echo, contentPath, withLicense, licensePath, allowJsdomErrors, ...pageOptions } = options;
+  const {
+    url,
+    storage,
+    syncStorage,
+    syncUnavailable,
+    now,
+    echo,
+    contentPath,
+    withLicense,
+    licensePath,
+    allowJsdomErrors,
+    ...pageOptions
+  } = options;
   const user = pageOptions.user || DEFAULTS.user;
   const lang = pageOptions.lang || DEFAULTS.lang;
   const server = pageOptions.server || createServer({ items: pageOptions.items || [], ownPosts: pageOptions.ownPosts, user });
@@ -885,6 +897,8 @@ async function loadTikTok(options = {}) {
     url: url || `https://www.tiktok.com/@${user}`,
     html: `<!DOCTYPE html><html lang="${lang}"><head><title>TikTok</title></head><body></body></html>`,
     storage,
+    syncStorage,
+    syncUnavailable,
     now,
     echo,
     contentPath,
@@ -906,7 +920,17 @@ async function loadTikTok(options = {}) {
     const currentUrl = h.window.location.href;
     const nextNow = h.clock.now + gapMs;
     h.close();
-    return loadTikTok({ ...options, server, url: currentUrl, storage: h.storage, now: nextNow, ...overrides });
+    // chrome.storage.sync no es por-página como local: es estado del
+    // navegador, así que una recarga simulada tiene que seguir viéndolo.
+    return loadTikTok({
+      ...options,
+      server,
+      url: currentUrl,
+      storage: h.storage,
+      syncStorage: h.syncStorage,
+      now: nextNow,
+      ...overrides
+    });
   };
   return h;
 }

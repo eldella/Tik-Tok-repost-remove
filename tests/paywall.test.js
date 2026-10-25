@@ -206,3 +206,102 @@ test("a STOP sent while START is still loading the license state cancels the run
   assert.equal(status.running, false);
   assert.equal(h.tiktok.server.toggleClicks(), 0);
 });
+
+// T2b: mirror to chrome.storage.sync (max-merge of the lifetime counter,
+// active-license-wins merge of the license), reinstall survival, and the
+// monotonic guarantee on the counter from any storage event.
+
+test("reinstall simulation: an empty local with sync already at the free limit refuses START", async (t) => {
+  const h = await profile(t, { storage: {}, syncStorage: { lifetimeRemoved: 100 } });
+
+  const res = await start(h);
+  assert.deepEqual(res, { ok: false, limitReached: true });
+
+  const status = await h.send({ action: "STATUS" });
+  assert.equal(status.lifetimeRemoved, 100);
+  assert.equal(status.limitReached, true);
+  assert.equal(h.tiktok.server.toggleClicks(), 0);
+});
+
+test("reinstall simulation: an active license only in sync lets the run proceed and is copied to local", async (t) => {
+  const license = { status: "active", key: "TEST-KEY", instanceId: "i1" };
+  const h = await profile(t, { storage: {}, syncStorage: { license } });
+
+  const res = await start(h);
+  assert.deepEqual(res, { ok: true });
+
+  const status = await runToEnd(h);
+  assert.equal(status.removed, 3);
+  assert.equal(status.unlocked, true);
+  assert.equal(status.limitReached, false);
+  // Merged in from sync, and written back to local so a later load doesn't
+  // need sync again.
+  assert.deepEqual(h.storage.license, license);
+});
+
+test("local 50 / sync 80: STATUS reports the merged (larger) lifetime count", async (t) => {
+  const h = await profile(t, { storage: { lifetimeRemoved: 50 }, syncStorage: { lifetimeRemoved: 80 } });
+
+  const status = await h.send({ action: "STATUS" });
+  assert.equal(status.lifetimeRemoved, 80);
+  assert.equal(status.remainingFree, 20);
+});
+
+test("the counter never decreases on a lower onChanged value, from either storage area", async (t) => {
+  const h = await profile(t, { storage: { lifetimeRemoved: 90 } });
+
+  await h.window.chrome.storage.local.set({ lifetimeRemoved: 10 });
+  await flushMicrotasks();
+  let status = await h.send({ action: "STATUS" });
+  assert.equal(status.lifetimeRemoved, 90);
+
+  await h.window.chrome.storage.sync.set({ lifetimeRemoved: 5 });
+  await flushMicrotasks();
+  status = await h.send({ action: "STATUS" });
+  assert.equal(status.lifetimeRemoved, 90);
+
+  // A higher value from sync is still adopted (monotonic means "never down",
+  // not "local only").
+  await h.window.chrome.storage.sync.set({ lifetimeRemoved: 95 });
+  await flushMicrotasks();
+  status = await h.send({ action: "STATUS" });
+  assert.equal(status.lifetimeRemoved, 95);
+});
+
+test("a throwing chrome.storage.sync still works with local only", async (t) => {
+  const h = await loadTikTok({
+    items: repostItems(3),
+    initialTab: "reposts",
+    storage: { lifetimeRemoved: 98 },
+    syncUnavailable: true
+  });
+  t.after(() => h.close());
+
+  const res = await start(h);
+  assert.deepEqual(res, { ok: true });
+
+  const status = await runToEnd(h);
+  // Same as the plain free-limit test: 98 + 3 items in the grid, but only 2
+  // free removals left, so the gate (not a crash from the throwing sync)
+  // stops the run exactly at the limit.
+  assert.equal(status.removed, 2);
+  assert.equal(status.lifetimeRemoved, 100);
+  assert.equal(status.limitReached, true);
+  assert.equal(h.storage.lifetimeRemoved, 100);
+});
+
+test("after a run, chrome.storage.sync ends up holding the final lifetime value", async (t) => {
+  const h = await profile(t, { storage: { lifetimeRemoved: 0 } });
+
+  await start(h);
+  const status = await runToEnd(h);
+  assert.equal(status.removed, 3);
+  assert.equal(status.lifetimeRemoved, 3);
+
+  // The run-end flush writes synchronously, but advance the fake clock past
+  // the 10s throttle window too so a future, less eager flush still passes.
+  await h.advance(10000);
+  await flushMicrotasks();
+
+  assert.equal(h.syncStorage.lifetimeRemoved, 3);
+});

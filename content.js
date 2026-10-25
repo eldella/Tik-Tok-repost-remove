@@ -351,6 +351,12 @@
   const LICENSE_KEY_NAME = (License && License.LICENSE_KEY) || "license";
   const LIFETIME_KEY_NAME = (License && License.LIFETIME_KEY) || "lifetimeRemoved";
 
+  // chrome.storage.sync existe salvo en harnesses viejos o navegadores sin
+  // soporte: nunca se asume presente.
+  function hasSyncStorage() {
+    return !!(chrome.storage && chrome.storage.sync);
+  }
+
   function licenseIsUnlocked(license) {
     if (License && typeof License.isUnlocked === "function") return License.isUnlocked(license);
     return !!(license && license.status === "active");
@@ -375,11 +381,30 @@
   let lifetimeRemoved = 0;
   let limitReached = false;
 
-  // Relee la licencia y el contador de por vida desde chrome.storage.local.
+  // Relee la licencia y el contador de por vida. Con chrome.storage.sync
+  // disponible usa los helpers de merge de license.js (max del contador,
+  // licencia activa de cualquiera de los dos lados) para que un reinstalo
+  // con Chrome sync prendido recupere el estado; si sync falla o no está,
+  // cae al storage local solo (incluido cuando License no está cargado).
   // Nunca tira: un fallo de storage deja la caché como estaba.
   async function loadLicenseState() {
     try {
-      if (License) {
+      if (License && hasSyncStorage()) {
+        const localLifetimeBefore = await License.loadLifetime(chrome.storage.local);
+        const [lic, lifetime] = await Promise.all([
+          License.loadLicenseMerged(chrome.storage.local, chrome.storage.sync),
+          License.loadLifetimeMerged(chrome.storage.local, chrome.storage.sync)
+        ]);
+        cachedLicense = lic;
+        lifetimeRemoved = lifetime;
+        // El merge ganó por sync (p. ej. recién reinstalada): se escribe de
+        // vuelta al local para que la próxima lectura ya no dependa de sync.
+        if (lifetime > localLifetimeBefore) {
+          try {
+            chrome.storage.local.set({ [LIFETIME_KEY_NAME]: lifetime }, () => void chrome.runtime.lastError);
+          } catch (e) {}
+        }
+      } else if (License) {
         const [lic, lifetime] = await Promise.all([
           License.loadLicense(chrome.storage.local),
           License.loadLifetime(chrome.storage.local)
@@ -395,13 +420,59 @@
     } catch (e) {}
   }
 
-  // Escribe el contador de por vida ya (write-through), no diferido como el
-  // espejo: tiene que sobrevivir una recarga apenas después del click, y es
-  // un solo número por baja verificada, no vale la pena juntar escrituras.
+  // Escribe el contador de por vida ya (write-through) en local, no diferido
+  // como el espejo: tiene que sobrevivir una recarga apenas después del
+  // click, y es un solo número por baja verificada, no vale la pena juntar
+  // escrituras. El espejo en sync va aparte y frenado (scheduleSyncLifetime):
+  // local es lo que se lee en esta misma sesión, sync es solo para
+  // sobrevivir un reinstalo y tiene un cupo mucho más chico.
   function persistLifetime() {
     try {
       chrome.storage.local.set({ [LIFETIME_KEY_NAME]: lifetimeRemoved }, () => void chrome.runtime.lastError);
     } catch (e) {}
+    scheduleSyncLifetime();
+  }
+
+  // Espejo del contador de por vida en chrome.storage.sync, para que
+  // sobreviva un reinstalo si el usuario tiene Chrome sync prendido (si no
+  // está disponible o tira, se comporta como solo-local: siempre con
+  // try/catch, nunca puede cortar el bucle). Frenado a como mucho una
+  // escritura cada 10 s —el cupo de sync es 120/min y 1800/h, muy por debajo
+  // de eso—, con la última al final (trailing write): flushSyncLifetime()
+  // manda esa última ya, sin esperar la ventana, cuando termina la corrida.
+  const SYNC_LIFETIME_THROTTLE_MS = 10000;
+  let syncLifetimeTimer = null;
+  let syncLifetimePending = false;
+
+  function writeSyncLifetimeNow() {
+    syncLifetimePending = false;
+    try {
+      if (hasSyncStorage()) {
+        chrome.storage.sync.set({ [LIFETIME_KEY_NAME]: lifetimeRemoved }, () => void chrome.runtime.lastError);
+      }
+    } catch (e) {}
+  }
+
+  function scheduleSyncLifetime() {
+    if (!hasSyncStorage()) return;
+    syncLifetimePending = true;
+    if (syncLifetimeTimer !== null) return;
+    syncLifetimeTimer = setTimeout(() => {
+      syncLifetimeTimer = null;
+      if (syncLifetimePending) writeSyncLifetimeNow();
+    }, SYNC_LIFETIME_THROTTLE_MS);
+  }
+
+  // A mejor esfuerzo, ya: manda la escritura frenada pendiente a sync sin
+  // esperar la ventana de 10 s. Se llama al terminar una corrida (Listo,
+  // Detenido, cualquier abort incluido limitReached) para que el último
+  // número quede en sync cuanto antes.
+  function flushSyncLifetime() {
+    if (syncLifetimeTimer !== null) {
+      clearTimeout(syncLifetimeTimer);
+      syncLifetimeTimer = null;
+    }
+    if (syncLifetimePending) writeSyncLifetimeNow();
   }
 
   // Carga inicial, sin esperarla: para cuando llegue el primer START debería
@@ -410,16 +481,25 @@
 
   // El popup activa o revoca la licencia con esta página abierta: sin esto la
   // caché quedaría vieja hasta la próxima recarga. Nunca dispara una
-  // revalidación de red desde acá.
+  // revalidación de red desde acá. Local es la fuente autoritativa de este
+  // dispositivo y se adopta tal cual (incluida una revocación); sync solo se
+  // adopta si trae una licencia activa, o si local no tiene ninguna activa
+  // que proteger. El contador de por vida es monótono en cualquier área:
+  // nunca baja, solo sube.
   try {
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== "local" || !changes) return;
+      if (!changes || (areaName !== "local" && areaName !== "sync")) return;
       if (Object.prototype.hasOwnProperty.call(changes, LICENSE_KEY_NAME)) {
-        cachedLicense = (changes[LICENSE_KEY_NAME] && changes[LICENSE_KEY_NAME].newValue) || null;
+        const incoming = (changes[LICENSE_KEY_NAME] && changes[LICENSE_KEY_NAME].newValue) || null;
+        if (areaName === "local") {
+          cachedLicense = incoming;
+        } else if (licenseIsUnlocked(incoming) || !licenseIsUnlocked(cachedLicense)) {
+          cachedLicense = incoming;
+        }
       }
       if (Object.prototype.hasOwnProperty.call(changes, LIFETIME_KEY_NAME)) {
         const next = changes[LIFETIME_KEY_NAME] && changes[LIFETIME_KEY_NAME].newValue;
-        if (Number.isFinite(next)) lifetimeRemoved = next | 0;
+        if (Number.isFinite(next) && (next | 0) > lifetimeRemoved) lifetimeRemoved = next | 0;
       }
     });
   } catch (e) {}
@@ -1389,6 +1469,11 @@
       // espejo en running:false, así una recarga posterior no la muestra
       // como interrumpida.
       persist(true);
+      // Único punto de salida de una corrida (abort con return, Detener,
+      // fin normal o una excepción caen todos acá): es donde manda ya la
+      // escritura frenada del contador de por vida a sync, incluido el
+      // abort por limitReached.
+      flushSyncLifetime();
     }
   }
 
