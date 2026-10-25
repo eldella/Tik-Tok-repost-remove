@@ -107,7 +107,11 @@
       // video cargada directo, y desde ahí Iniciar se frena con openProfile.
       interrupted: (r) =>
         `Se interrumpió (recarga de página): ${r} eliminados antes. ` +
-        'Volvé a la pestaña "Compartidos" de tu perfil y tocá Iniciar para seguir.'
+        'Volvé a la pestaña "Compartidos" de tu perfil y tocá Iniciar para seguir.',
+      // Tope gratuito alcanzado: el número es FREE_LIMIT (de por vida), no el
+      // contador en vivo de esta corrida. El precio va fijo al final.
+      limitReached: (limit) =>
+        `Alcanzaste el límite gratuito: ${limit} videos eliminados. Desbloquea eliminaciones ilimitadas por $2.99.`
     },
     en: {
       starting: () => "Starting…",
@@ -161,7 +165,9 @@
         (u > 0 ? ` ${u} unconfirmed: check them by hand.` : ""),
       interrupted: (r) =>
         `Interrupted (page reload): ${r} removed before that. ` +
-        'Go back to the "Reposts" tab on your profile and hit Start to continue.'
+        'Go back to the "Reposts" tab on your profile and hit Start to continue.',
+      limitReached: (limit) =>
+        `Free limit reached: ${limit} videos removed. Unlock unlimited removals for $2.99.`
     }
   };
   let lang = "es";
@@ -330,6 +336,91 @@
   // true desde el primer START de este documento. Si START llega antes que la
   // lectura del espejo, esa lectura ya no toca nada: la corrida nueva manda.
   let startedSinceLoad = false;
+
+  // ---------------------------------------------------------------------------
+  // Paywall: 100 bajas gratis de por vida, después hace falta una licencia
+  // activa. license.js se carga antes que este script (manifest.json), pero
+  // se degrada sin romper nada si por algún motivo no está (p. ej. un
+  // harness de test que solo carga content.js): sin License se trata como
+  // "sin licencia" con el mismo tope de 100, nunca como ilimitado.
+  // ---------------------------------------------------------------------------
+  const License = globalThis.RepostLicense || null;
+  const LICENSE_FREE_LIMIT = (License && License.FREE_LIMIT) || 100;
+  const LICENSE_KEY_NAME = (License && License.LICENSE_KEY) || "license";
+  const LIFETIME_KEY_NAME = (License && License.LIFETIME_KEY) || "lifetimeRemoved";
+
+  function licenseIsUnlocked(license) {
+    if (License && typeof License.isUnlocked === "function") return License.isUnlocked(license);
+    return !!(license && license.status === "active");
+  }
+
+  function licenseRemainingFree(lifetime) {
+    if (License && typeof License.remainingFree === "function") return License.remainingFree(lifetime);
+    return Math.max(0, LICENSE_FREE_LIMIT - (lifetime | 0));
+  }
+
+  function licenseIsLimitReached(lifetime, license) {
+    if (License && typeof License.isLimitReached === "function") return License.isLimitReached(lifetime, license);
+    return !licenseIsUnlocked(license) && licenseRemainingFree(lifetime) <= 0;
+  }
+
+  // Caché en memoria de la licencia y del contador de por vida: se cargan al
+  // iniciar el script y se refrescan antes de cada START. chrome.storage.onChanged
+  // los mantiene al día sin red (el popup activa la licencia con esta página
+  // abierta); este content script NUNCA llama a fetch ni a la API de Lemon
+  // Squeezy. limitReached queda para STATUS y para el próximo START.
+  let cachedLicense = null;
+  let lifetimeRemoved = 0;
+  let limitReached = false;
+
+  // Relee la licencia y el contador de por vida desde chrome.storage.local.
+  // Nunca tira: un fallo de storage deja la caché como estaba.
+  async function loadLicenseState() {
+    try {
+      if (License) {
+        const [lic, lifetime] = await Promise.all([
+          License.loadLicense(chrome.storage.local),
+          License.loadLifetime(chrome.storage.local)
+        ]);
+        cachedLicense = lic;
+        lifetimeRemoved = lifetime;
+      } else {
+        const licResult = await chrome.storage.local.get(LICENSE_KEY_NAME);
+        const lifeResult = await chrome.storage.local.get(LIFETIME_KEY_NAME);
+        cachedLicense = (licResult && licResult[LICENSE_KEY_NAME]) || null;
+        lifetimeRemoved = (lifeResult && lifeResult[LIFETIME_KEY_NAME]) | 0;
+      }
+    } catch (e) {}
+  }
+
+  // Escribe el contador de por vida ya (write-through), no diferido como el
+  // espejo: tiene que sobrevivir una recarga apenas después del click, y es
+  // un solo número por baja verificada, no vale la pena juntar escrituras.
+  function persistLifetime() {
+    try {
+      chrome.storage.local.set({ [LIFETIME_KEY_NAME]: lifetimeRemoved }, () => void chrome.runtime.lastError);
+    } catch (e) {}
+  }
+
+  // Carga inicial, sin esperarla: para cuando llegue el primer START debería
+  // estar lista, y START la vuelve a pedir (y la espera) antes de decidir.
+  loadLicenseState();
+
+  // El popup activa o revoca la licencia con esta página abierta: sin esto la
+  // caché quedaría vieja hasta la próxima recarga. Nunca dispara una
+  // revalidación de red desde acá.
+  try {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local" || !changes) return;
+      if (Object.prototype.hasOwnProperty.call(changes, LICENSE_KEY_NAME)) {
+        cachedLicense = (changes[LICENSE_KEY_NAME] && changes[LICENSE_KEY_NAME].newValue) || null;
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, LIFETIME_KEY_NAME)) {
+        const next = changes[LIFETIME_KEY_NAME] && changes[LIFETIME_KEY_NAME].newValue;
+        if (Number.isFinite(next)) lifetimeRemoved = next | 0;
+      }
+    });
+  } catch (e) {}
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -869,6 +960,7 @@
     rescued = 0;
     rescuePass = 0;
     finished = false;
+    limitReached = false;
     statusMessage = "";
     // El aviso de corrida interrumpida y sus números se van con la corrida
     // nueva: desde acá STATUS vuelve a mostrar los contadores en vivo.
@@ -1159,6 +1251,18 @@
         continue;
       }
 
+      // Repasa el tope gratuito antes de cada intento de baja, nunca después
+      // de abrir el reproductor ni de clickear: con el tope alcanzado la
+      // corrida frena limpia, igual que un Detener, sin tocar este item.
+      if (licenseIsLimitReached(lifetimeRemoved, cachedLicense)) {
+        console.log(
+          `[TikTokRepostRemover] Tope gratuito alcanzado (${LICENSE_FREE_LIMIT}). ` +
+            `removidos_de_por_vida=${lifetimeRemoved} removidos_esta_corrida=${removed} url=${location.href}`
+        );
+        limitReached = true;
+        return abort("limitReached", LICENSE_FREE_LIMIT);
+      }
+
       emptyScrolls = 0;
       // Se lee antes del click: si TikTok redibuja la grilla al abrir el
       // reproductor, React puede reusar este nodo para otro item y
@@ -1179,6 +1283,8 @@
       switch (outcome) {
         case "verified":
           removed++;
+          lifetimeRemoved++;
+          persistLifetime();
           if (rescuePass > 0) rescued++;
           persist();
           statusMessage = t("removedOk", removed);
@@ -1574,18 +1680,32 @@
           sendResponse({ ok: false, stopping: true });
           break;
         }
-        // Este tiene que seguir siendo el único lugar que vuelve a poner
-        // running en true, y solo sin bucle vivo: un bucle viejo que siguiera
-        // dormido revive si running vuelve a true por otro lado, y no hay
-        // contador de corridas que lo frene.
-        running = true;
-        startedSinceLoad = true;
-        // Corrida nueva: contadores y colas desde cero. Antes solo se
-        // reiniciaba rescuePass, y un segundo Iniciar sin recargar mostraba el
-        // total acumulado de la corrida anterior como si fuera de esta.
-        resetRunState();
-        mainLoop();
-        sendResponse({ ok: true });
+        // Relee licencia y contador de por vida antes de decidir: el popup
+        // puede haber activado una licencia con la página abierta, y
+        // chrome.storage.onChanged ya debería haberlo reflejado, pero esto
+        // nunca depende solo de eso. Sin red: loadLicenseState solo lee
+        // chrome.storage.local.
+        (async () => {
+          await loadLicenseState();
+          if (licenseIsLimitReached(lifetimeRemoved, cachedLicense)) {
+            limitReached = true;
+            statusMessage = t("limitReached", LICENSE_FREE_LIMIT);
+            sendResponse({ ok: false, limitReached: true });
+            return;
+          }
+          // Este tiene que seguir siendo el único lugar que vuelve a poner
+          // running en true, y solo sin bucle vivo: un bucle viejo que siguiera
+          // dormido revive si running vuelve a true por otro lado, y no hay
+          // contador de corridas que lo frene.
+          running = true;
+          startedSinceLoad = true;
+          // Corrida nueva: contadores y colas desde cero. Antes solo se
+          // reiniciaba rescuePass, y un segundo Iniciar sin recargar mostraba el
+          // total acumulado de la corrida anterior como si fuera de esta.
+          resetRunState();
+          mainLoop();
+          sendResponse({ ok: true });
+        })();
         break;
 
       case "STOP":
@@ -1636,7 +1756,14 @@
           unverified: shown.unverified,
           speed: CONFIG.speed,
           lang,
-          message: statusMessage
+          message: statusMessage,
+          // Paywall: contador de por vida y estado de la licencia, para que
+          // el popup muestre el badge de gratis-restantes y el aviso de tope.
+          lifetimeRemoved,
+          unlocked: licenseIsUnlocked(cachedLicense),
+          limitReached,
+          freeLimit: LICENSE_FREE_LIMIT,
+          remainingFree: licenseRemainingFree(lifetimeRemoved)
         });
         break;
       }

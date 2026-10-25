@@ -877,7 +877,7 @@ function createTikTok(window, options = {}) {
 // Acepta las opciones de loadContent (url, storage, now, echo, contentPath)
 // y las de la página (DEFAULTS, más items / ownPosts / server).
 async function loadTikTok(options = {}) {
-  const { url, storage, now, echo, contentPath, allowJsdomErrors, ...pageOptions } = options;
+  const { url, storage, now, echo, contentPath, withLicense, licensePath, allowJsdomErrors, ...pageOptions } = options;
   const user = pageOptions.user || DEFAULTS.user;
   const lang = pageOptions.lang || DEFAULTS.lang;
   const server = pageOptions.server || createServer({ items: pageOptions.items || [], ownPosts: pageOptions.ownPosts, user });
@@ -888,6 +888,8 @@ async function loadTikTok(options = {}) {
     now,
     echo,
     contentPath,
+    withLicense,
+    licensePath,
     allowJsdomErrors,
     beforeLoad: ({ window }) => createTikTok(window, { ...pageOptions, server })
   });

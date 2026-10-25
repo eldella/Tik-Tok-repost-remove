@@ -12,14 +12,19 @@ const { loadTikTok, repostItems } = require("./helpers/tiktok-fixture");
 
 const STATUS_KEYS = [
   "finished",
+  "freeLimit",
   "lang",
+  "lifetimeRemoved",
+  "limitReached",
   "message",
   "pending",
+  "remainingFree",
   "removed",
   "rescued",
   "running",
   "speed",
   "stopping",
+  "unlocked",
   "unverified"
 ];
 
@@ -54,7 +59,12 @@ test("STATUS answers with the expected shape on an idle page", async (t) => {
     unverified: 0,
     speed: "rapido",
     lang: "es",
-    message: ""
+    message: "",
+    lifetimeRemoved: 0,
+    unlocked: false,
+    limitReached: false,
+    freeLimit: 100,
+    remainingFree: 100
   });
 });
 

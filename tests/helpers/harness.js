@@ -22,6 +22,10 @@ const FakeTimers = require("@sinonjs/fake-timers");
 const ROOT = path.resolve(__dirname, "..", "..");
 // Siempre el content.js de la raíz: dist/ es solo una copia para el zip.
 const CONTENT_PATH = path.join(ROOT, "content.js");
+// manifest.json carga license.js antes de content.js (content_scripts.js);
+// el harness lo evalúa en el mismo orden por defecto para que
+// globalThis.RepostLicense exista cuando content.js lo lee al cargar.
+const LICENSE_PATH = path.join(ROOT, "license.js");
 const MANIFEST_PATH = path.join(ROOT, "manifest.json");
 
 const DEFAULT_URL = "https://www.tiktok.com/@me";
@@ -46,8 +50,11 @@ const cloneJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 // Igual que chrome.storage.local: los callbacks llegan después, nunca en el
-// mismo tick, y lo guardado es una copia.
-function createStorageArea(initial) {
+// mismo tick, y lo guardado es una copia. notify(changes, "local") se llama
+// tras cada set()/remove() que cambie algo, como chrome.storage.onChanged,
+// para que el popup activando una licencia con la página abierta (o un test
+// que escriba storage.local directo) se vea reflejado por ese evento.
+function createStorageArea(initial, { notify } = {}) {
   const data = cloneJson(initial || {}) || {};
   const writes = [];
   const later = (fn) => Promise.resolve().then(fn);
@@ -65,6 +72,9 @@ function createStorageArea(initial) {
     }
     return out;
   };
+  const fireChanges = (changes) => {
+    if (notify && Object.keys(changes).length > 0) later(() => notify(cloneJson(changes), "local"));
+  };
   const area = {
     get(keys, callback) {
       const result = pick(keys);
@@ -75,8 +85,13 @@ function createStorageArea(initial) {
       return Promise.resolve(result);
     },
     set(items, callback) {
-      for (const [key, value] of Object.entries(items || {})) data[key] = cloneJson(value);
+      const changes = {};
+      for (const [key, value] of Object.entries(items || {})) {
+        changes[key] = { oldValue: cloneJson(data[key]), newValue: cloneJson(value) };
+        data[key] = cloneJson(value);
+      }
       writes.push(cloneJson(items));
+      fireChanges(changes);
       if (typeof callback === "function") {
         later(() => callback());
         return undefined;
@@ -84,7 +99,12 @@ function createStorageArea(initial) {
       return Promise.resolve();
     },
     remove(keys, callback) {
-      for (const key of [].concat(keys)) delete data[key];
+      const changes = {};
+      for (const key of [].concat(keys)) {
+        if (key in data) changes[key] = { oldValue: cloneJson(data[key]), newValue: undefined };
+        delete data[key];
+      }
+      fireChanges(changes);
       if (typeof callback === "function") {
         later(() => callback());
         return undefined;
@@ -131,6 +151,12 @@ async function loadContent(options = {}) {
     now = DEFAULT_NOW,
     beforeLoad = null,
     contentPath = CONTENT_PATH,
+    // Igual que manifest.json: license.js se evalúa antes que content.js,
+    // así globalThis.RepostLicense existe cuando content.js lo lee al
+    // cargar. false solo para probar a propósito el camino degradado sin
+    // License (el harness cargando "solo content.js").
+    withLicense = true,
+    licensePath = LICENSE_PATH,
     echo = !!process.env.HARNESS_ECHO,
     // Por defecto close() falla si jsdom reportó errores; true solo para un
     // test que los provoque a propósito.
@@ -177,7 +203,18 @@ async function loadContent(options = {}) {
   const clock = timers.install({ now, toFake: FAKED_TIMERS });
 
   const scrolls = installBrowserGaps(window);
-  const storageArea = createStorageArea(storage);
+  // chrome.storage.onChanged: notificado tras cada set()/remove() que cambie
+  // algo, de cualquier área (la de content.js, la del propio test simulando
+  // al popup, o viceversa), como el chrome.* real.
+  const onChangedListeners = [];
+  const notifyChanged = (changes, areaName) => {
+    for (const fn of onChangedListeners.slice()) {
+      try {
+        fn(changes, areaName);
+      } catch (e) {}
+    }
+  };
+  const storageArea = createStorageArea(storage, { notify: notifyChanged });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
   const listeners = [];
 
@@ -195,16 +232,30 @@ async function loadContent(options = {}) {
         hasListener: (fn) => listeners.includes(fn)
       }
     },
-    storage: { local: storageArea.area }
+    storage: {
+      local: storageArea.area,
+      onChanged: {
+        addListener: (fn) => onChangedListeners.push(fn),
+        removeListener: (fn) => {
+          const i = onChangedListeners.indexOf(fn);
+          if (i >= 0) onChangedListeners.splice(i, 1);
+        },
+        hasListener: (fn) => onChangedListeners.includes(fn)
+      }
+    }
   };
 
   // El fixture arma la página antes de que corra el script, como en TikTok,
   // donde la extensión se inyecta con la página ya cargada.
   const fixture = beforeLoad ? await beforeLoad({ window, document: window.document, clock }) : undefined;
 
+  if (withLicense) {
+    const licenseSource = fs.readFileSync(licensePath, "utf8");
+    vm.runInContext(licenseSource, dom.getInternalVMContext(), { filename: licensePath });
+  }
   const source = fs.readFileSync(contentPath, "utf8");
   vm.runInContext(source, dom.getInternalVMContext(), { filename: contentPath });
-  // Deja llegar las lecturas iniciales del storage (idioma, espejo).
+  // Deja llegar las lecturas iniciales del storage (idioma, espejo, licencia).
   await flushMicrotasks();
 
   // Como chrome.tabs.sendMessage: resuelve con lo que el listener pase a
@@ -314,6 +365,7 @@ module.exports = {
   syntheticClick,
   flushMicrotasks,
   CONTENT_PATH,
+  LICENSE_PATH,
   DEFAULT_URL,
   DEFAULT_NOW
 };
