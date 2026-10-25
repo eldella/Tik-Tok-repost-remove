@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Preview — TikTok Repost Remover popup</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; display: flex; }
+  #panel { width: 220px; padding: 14px; box-sizing: border-box; border-right: 1px solid #333; flex-shrink: 0; }
+  #panel h1 { font-size: 13px; margin: 0 0 10px; }
+  #panel button { display: block; width: 100%; margin-bottom: 6px; padding: 7px 8px; font-size: 11px; text-align: left; background: #1d1d26; color: #eee; border: 1px solid #333; border-radius: 6px; cursor: pointer; }
+  #panel button:hover { background: #26263a; }
+  #panel button.active { border-color: #25f4ee; color: #25f4ee; }
+  #panel label { display: flex; gap: 6px; align-items: center; font-size: 11px; margin-top: 12px; }
+  #stage { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 24px; }
+  #popupFrame { width: 350px; height: 600px; border: 1px solid #333; border-radius: 10px; background: #0a0a10; }
+  #log { margin-top: 12px; font-size: 10px; color: #8d92a8; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <h1>Estados del popup</h1>
+      <button type="button" data-state="free87">Gratis: 87 restantes</button>
+      <button type="button" data-state="limitReached">Tope alcanzado</button>
+      <button type="button" data-state="awaiting">A la espera (volvió del checkout)</button>
+      <button type="button" data-state="activating">Activando (éxito, 1.2s)</button>
+      <button type="button" data-state="activateError">Activando (error)</button>
+      <button type="button" data-state="pro">PRO</button>
+    <label><input type="checkbox" id="reducedToggle"> prefers-reduced-motion</label>
+    <div id="log"></div>
+  </div>
+  <div id="stage">
+    <iframe id="popupFrame" src="popup-preview-frame.html?state=free87"></iframe>
+  </div>
+  <script>
+    var frame = document.getElementById("popupFrame");
+    var reducedToggle = document.getElementById("reducedToggle");
+    var logEl = document.getElementById("log");
+    var currentState = "free87";
+
+    function render() {
+      frame.src = "popup-preview-frame.html?state=" + currentState + "&reduced=" + (reducedToggle.checked ? "1" : "0");
+      document.querySelectorAll("#panel button[data-state]").forEach(function (b) {
+        b.classList.toggle("active", b.dataset.state === currentState);
+      });
+    }
+
+    document.querySelectorAll("#panel button[data-state]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        currentState = btn.dataset.state;
+        render();
+      });
+    });
+    reducedToggle.addEventListener("change", render);
+
+    // El frame llama a esto (mismo documento padre, mismo origen file://
+    // para esta relación específica) para loguear tabs.create/etc. sin
+    // navegar de verdad.
+    window.__previewLog = function (msg) {
+      logEl.textContent += msg + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    render();
+  </script>
+</body>
+</html>
