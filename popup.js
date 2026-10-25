@@ -28,7 +28,6 @@ const DOLARAPP_ACCOUNTS = {
 const UI = {
   es: {
     appTitle: "TikTok Repost Remover",
-    tagFree: "GRATIS",
     subtitle: "Modo cadena con reintentos automáticos y repesca de fallidos.",
     statusIdle: "Inactivo",
     statusRunning: "Limpiando…",
@@ -48,7 +47,9 @@ const UI = {
     speedTurbo: "Turbo",
     startBtn: "Iniciar limpieza",
     stopBtn: "Detener",
-    donateText: "Herramienta 100% gratuita, hoy y siempre.<br>Si te ahorró horas, invitame un cafecito ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp acepta USD y EUR desde cualquier país 🌎</span>",
+    // Ya es PRO: el agradecimiento es por haber pagado, no una promesa de
+    // "siempre gratis" (eso ya no es cierto para quien ve esta tarjeta).
+    donateText: "Gracias por sumarte a PRO 💛 Tu apoyo ayuda a mantener la extensión viva.<br>Si querés ayudar un poco más, invitame un cafecito ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp acepta USD y EUR desde cualquier país 🌎</span>",
     donateBtn: "Donar por PayPal",
     kofiBtn: "Ko-fi",
     dolarappAlias: "Alias",
@@ -60,11 +61,28 @@ const UI = {
     rateBody: "Acabás de limpiar <b>{n}</b> reposts. Una valoración en la Chrome Web Store ayuda a que otros la encuentren.",
     rateNowBtn: "Valorar en la Chrome Web Store",
     rateLaterBtn: "Ahora no",
-    footer: "Usalo con tu propia cuenta · Turbo aumenta el riesgo de límite temporal de TikTok"
+    footer: "Usalo con tu propia cuenta · Turbo aumenta el riesgo de límite temporal de TikTok",
+    // ---------- Paywall: badge, tarjeta de desbloqueo, activación ----------
+    tagPro: "PRO",
+    badgeFree: "{n} gratis",
+    unlockTitle: "Desbloqueá ilimitado",
+    unlockDesc: "$2.99, pago único. Eliminaciones ilimitadas para siempre.",
+    buyBtn: "Comprar ahora",
+    buyBtnUnavailable: "Todavía no configuramos el pago. Volvé a intentarlo más adelante.",
+    haveKey: "¿Ya pagaste? Ingresá tu clave de licencia",
+    licenseKeyLabel: "Clave de licencia",
+    licenseKeyPlaceholder: "XXXX-XXXX-XXXX-XXXX-XXXX",
+    activateBtn: "Activar",
+    activateBtnLoading: "Activando…",
+    activateSuccess: "¡Listo! Ya tenés acceso ilimitado.",
+    errEmpty: "Ingresá una clave de licencia.",
+    errNetwork: "No pudimos conectar con el servidor de licencias. Revisá tu conexión e intentá de nuevo.",
+    errInvalid: "Esa clave no es válida.",
+    errLimit: "Esa clave llegó a su límite de dispositivos.",
+    errWrongProduct: "Esa clave no corresponde a este producto."
   },
   en: {
     appTitle: "TikTok Repost Remover",
-    tagFree: "FREE",
     subtitle: "Chain mode with automatic retries and rescue passes for failed items.",
     statusIdle: "Idle",
     statusRunning: "Cleaning…",
@@ -86,7 +104,9 @@ const UI = {
     speedTurbo: "Turbo",
     startBtn: "Start cleaning",
     stopBtn: "Stop",
-    donateText: "100% free tool, today and always.<br>If it saved you hours, buy me a coffee ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp accepts USD and EUR from any country 🌎</span>",
+    // Already PRO: this thanks the purchase, not a "free forever" claim
+    // (that's no longer true for whoever sees this card).
+    donateText: "Thanks for going PRO 💛 Your support helps keep the extension alive.<br>If you'd like to help a bit more, buy me a coffee ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp accepts USD and EUR from any country 🌎</span>",
     donateBtn: "Donate via PayPal",
     kofiBtn: "Ko-fi",
     dolarappAlias: "Alias",
@@ -98,7 +118,25 @@ const UI = {
     rateBody: "You just cleaned <b>{n}</b> reposts. A review on the Chrome Web Store helps other people find it.",
     rateNowBtn: "Rate on the Chrome Web Store",
     rateLaterBtn: "Not now",
-    footer: "Use it with your own account · Turbo increases the risk of a temporary TikTok limit"
+    footer: "Use it with your own account · Turbo increases the risk of a temporary TikTok limit",
+    // ---------- Paywall: badge, unlock card, activation ----------
+    tagPro: "PRO",
+    badgeFree: "{n} free left",
+    unlockTitle: "Unlock unlimited",
+    unlockDesc: "$2.99 one-time payment. Unlimited removals forever.",
+    buyBtn: "Buy now",
+    buyBtnUnavailable: "Checkout isn't set up yet. Try again later.",
+    haveKey: "Already paid? Enter your license key",
+    licenseKeyLabel: "License key",
+    licenseKeyPlaceholder: "XXXX-XXXX-XXXX-XXXX-XXXX",
+    activateBtn: "Activate",
+    activateBtnLoading: "Activating…",
+    activateSuccess: "You're all set! Unlimited access is unlocked.",
+    errEmpty: "Enter a license key.",
+    errNetwork: "Couldn't reach the license server. Check your connection and try again.",
+    errInvalid: "That key isn't valid.",
+    errLimit: "This key reached its device limit.",
+    errWrongProduct: "That key doesn't match this product."
   }
 };
 
@@ -127,6 +165,229 @@ const appTitle = document.getElementById("appTitle");
 const dolarappTabs = document.getElementById("dolarappTabs");
 const dolarappSlider = document.getElementById("dolarappSlider");
 const dolarappChip = document.getElementById("dolarappChip");
+
+// ---------------------------------------------------------------------------
+// Paywall: licencia, badge de gratis-restantes, tarjeta de desbloqueo.
+// ---------------------------------------------------------------------------
+// license.js se carga como <script> antes que este archivo (ver popup.html);
+// si por lo que sea no estuviera, el popup sigue funcionando pero sin
+// contador ni activación (badge en blanco, tarjeta de compra sin efecto).
+const License = (typeof RepostLicense !== "undefined" && RepostLicense) || null;
+
+const badgeTag = document.getElementById("badgeTag");
+const unlockCard = document.getElementById("unlockCard");
+const donateCard = document.getElementById("donateCard");
+const buyBtn = document.getElementById("buyBtn");
+// El desplegable "¿ya pagaste?" es un <details> nativo: abre/cierra solo,
+// sin que este archivo necesite tocarlo.
+const licenseKeyInput = document.getElementById("licenseKeyInput");
+const activateBtn = document.getElementById("activateBtn");
+const activateMsg = document.getElementById("activateMsg");
+
+// Licencia tal como la devolvió el merge local+sync, para poder revalidarla
+// y para saber qué guardar si cambia. El resto del estado de pago vive en
+// variables sueltas (no en este objeto) porque STATUS manda campos planos,
+// no una licencia completa.
+let cachedLicenseForRevalidation = null;
+let paywallUnlocked = false;
+let paywallRemaining = (License && License.FREE_LIMIT) || 100;
+// Se guarda (viene de STATUS/storage) aunque hoy nada lo muestre: el badge
+// usa remainingFree directo, no "restante de freeLimit".
+let paywallFreeLimit = (License && License.FREE_LIMIT) || 100;
+let paywallLimitReached = false;
+let activating = false;
+// Se combina con el bloqueo de pago: ninguno de los dos puede habilitar
+// Iniciar si el otro lo tiene apagado.
+let startBtnDisabledByRun = false;
+
+function applyStartLock() {
+  startBtn.disabled = startBtnDisabledByRun || (paywallLimitReached && !paywallUnlocked);
+}
+
+function renderBuyButtonAvailability() {
+  const url = License ? License.CHECKOUT_URL : "";
+  if (!url) {
+    buyBtn.disabled = true;
+    buyBtn.title = ui("buyBtnUnavailable");
+  } else {
+    buyBtn.disabled = false;
+    buyBtn.removeAttribute("title");
+  }
+}
+
+function setActivateLoading(loading) {
+  activating = loading;
+  activateBtn.disabled = loading;
+  licenseKeyInput.disabled = loading;
+  activateBtn.textContent = ui(loading ? "activateBtnLoading" : "activateBtn");
+}
+
+// Pinta el badge (GRATIS/N gratis vs PRO) y decide qué tarjeta se ve.
+function renderBadge() {
+  badgeTag.classList.toggle("pro", paywallUnlocked);
+  badgeTag.textContent = paywallUnlocked ? ui("tagPro") : ui("badgeFree").replace("{n}", paywallRemaining);
+
+  if (paywallUnlocked) {
+    unlockCard.hidden = true;
+    unlockCard.classList.remove("highlight");
+    donateCard.hidden = false;
+  } else {
+    unlockCard.hidden = false;
+    donateCard.hidden = true;
+    unlockCard.classList.toggle("highlight", paywallLimitReached);
+  }
+  applyStartLock();
+}
+
+// Punto único de entrada para cualquier novedad de pago, venga de donde
+// venga (storage al abrir, STATUS mientras se sondea, la respuesta de
+// START, o una activación recién hecha en esta misma ventana).
+function setPaywallState(patch) {
+  if (patch.unlocked !== undefined) paywallUnlocked = !!patch.unlocked;
+  if (patch.remainingFree !== undefined) paywallRemaining = patch.remainingFree;
+  if (patch.freeLimit !== undefined) paywallFreeLimit = patch.freeLimit;
+  if (patch.limitReached !== undefined) paywallLimitReached = !!patch.limitReached;
+  renderBadge();
+}
+
+function hasSyncStorage() {
+  try {
+    return !!(chrome.storage && chrome.storage.sync);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Mismo criterio que content.js: si hay chrome.storage.sync, se mergea con
+// local (el gratis-restantes y la licencia activa pueden venir de otro
+// perfil/reinstalación); si no está disponible o tira, se cae a local solo.
+async function loadPaywallFromStorage() {
+  if (!License) return { license: null, lifetime: 0 };
+  const local = chrome.storage.local;
+  if (hasSyncStorage()) {
+    try {
+      const sync = chrome.storage.sync;
+      const [license, lifetime] = await Promise.all([
+        License.loadLicenseMerged(local, sync),
+        License.loadLifetimeMerged(local, sync)
+      ]);
+      return { license, lifetime };
+    } catch (e) {
+      // sigue abajo con el camino solo-local
+    }
+  }
+  const [license, lifetime] = await Promise.all([License.loadLicense(local), License.loadLifetime(local)]);
+  return { license, lifetime };
+}
+
+function errorMessageFor(error) {
+  switch (error) {
+    case "empty":
+      return ui("errEmpty");
+    case "network":
+      return ui("errNetwork");
+    case "limit":
+      return ui("errLimit");
+    case "wrong_product":
+      return ui("errWrongProduct");
+    default:
+      return ui("errInvalid");
+  }
+}
+
+async function initPaywall() {
+  if (!License) return;
+
+  const { license, lifetime } = await loadPaywallFromStorage();
+  cachedLicenseForRevalidation = license;
+  // Esta lectura de storage arrancó al abrir la popup, pero puede terminar
+  // después de un START/activación que ya cambió unlocked/limitReached
+  // mientras tanto (storage real tarda algo, por poco que sea): con un OR
+  // en vez de pisar directo, una foto vieja nunca puede destrabar algo que
+  // ya se trabó, ni "destrabar" algo que una activación ya desbloqueó.
+  setPaywallState({
+    unlocked: paywallUnlocked || License.isUnlocked(license),
+    remainingFree: License.remainingFree(lifetime),
+    freeLimit: License.FREE_LIMIT,
+    limitReached: paywallLimitReached || License.isLimitReached(lifetime, license)
+  });
+
+  // La revalidación corre en segundo plano y nunca bloquea la UI: si el
+  // servidor no responde, needsRevalidation vuelve a dar true en la próxima
+  // apertura y se reintenta ahí.
+  if (!License.needsRevalidation(license, Date.now())) return;
+  try {
+    const result = await License.revalidateLicense(license);
+    if (!result.changed) return;
+    cachedLicenseForRevalidation = result.license;
+    // Una licencia revocada tiene que llegar a local Y a sync: si solo se
+    // escribiera en local, la copia activa que quedó en sync la resucitaría
+    // en el próximo loadLicenseMerged (de este popup o de content.js).
+    await License.saveLicenseEverywhere(result.license, chrome.storage.local, chrome.storage.sync);
+    setPaywallState({
+      unlocked: License.isUnlocked(result.license),
+      limitReached: License.isLimitReached(lifetime, result.license)
+    });
+  } catch (e) {
+    // revalidateLicense ya no tira (devuelve changed:false en cualquier
+    // falla de red/parseo); esto es un cinturón extra para saveLicense.
+  }
+}
+
+async function handleActivate() {
+  if (!License || activating) return;
+
+  const key = licenseKeyInput.value;
+  activateMsg.textContent = "";
+  activateMsg.classList.remove("error", "ok");
+  setActivateLoading(true);
+
+  let result;
+  try {
+    result = await License.activateLicense(key, { instanceName: `Chrome ${navigator.platform}` });
+  } catch (e) {
+    result = { ok: false, error: "network" };
+  }
+
+  if (result.ok) {
+    cachedLicenseForRevalidation = result.license;
+    try {
+      await License.saveLicenseEverywhere(result.license, chrome.storage.local, chrome.storage.sync);
+    } catch (e) {}
+    licenseKeyInput.value = "";
+    activateMsg.textContent = ui("activateSuccess");
+    activateMsg.classList.add("ok");
+    setPaywallState({ unlocked: true, limitReached: false });
+    // content.js la recoge sola: chrome.storage.onChanged en una corrida
+    // activa, o el próximo START si está detenido.
+  } else {
+    activateMsg.textContent = errorMessageFor(result.error);
+    activateMsg.classList.add("error");
+  }
+
+  setActivateLoading(false);
+}
+
+renderBuyButtonAvailability();
+setActivateLoading(false);
+renderBadge();
+initPaywall();
+
+buyBtn.addEventListener("click", () => {
+  const url = License && License.CHECKOUT_URL;
+  if (!url) return;
+  chrome.tabs.create({ url });
+});
+
+activateBtn.addEventListener("click", handleActivate);
+
+// Enter dentro del input envía, igual que un formulario, sin necesitar un
+// <form> (ese recargaría la popup si algo se escapara del preventDefault).
+licenseKeyInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  handleActivate();
+});
 
 let selectedCurrency = "ars";
 
@@ -252,11 +513,28 @@ function applyLanguage(lang) {
     const key = el.dataset.i18n;
     if (UI[lang][key] !== undefined) el.textContent = UI[lang][key];
   });
+  // El input de la clave de licencia no tiene texto visible que traducir:
+  // su aria-label y su placeholder van por atributos propios.
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    const key = el.dataset.i18nAria;
+    if (UI[lang][key] !== undefined) el.setAttribute("aria-label", UI[lang][key]);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.dataset.i18nPlaceholder;
+    if (UI[lang][key] !== undefined) el.setAttribute("placeholder", UI[lang][key]);
+  });
 
   appTitle.textContent = ui("appTitle");
   donateText.innerHTML = ui("donateText");
   if (ratePromptShown) renderRateBody(rateRemoved);
   renderDolarapp();
+  // Texto del badge/tarjeta de desbloqueo (fuera del barrido data-i18n
+  // porque son dinámicos: badgeTag interpola {n}, activateBtn depende de
+  // si está "activando…", y el título del botón de compra depende de si
+  // CHECKOUT_URL está configurada).
+  renderBadge();
+  renderBuyButtonAvailability();
+  setActivateLoading(activating);
   document.documentElement.lang = lang;
 
   langGroup.querySelectorAll("button").forEach((b) => {
@@ -307,7 +585,34 @@ function renderStatus(status) {
     dot.classList.remove("on");
     ring.classList.remove("spinning");
     hintText.textContent = ui("hintNoConn");
+    // Sin pestaña de TikTok no hay STATUS, pero el candado de pago (si está
+    // puesto) sigue valiendo: no se vuelve a habilitar Iniciar por salir
+    // del perfil.
+    applyStartLock();
     return;
+  }
+
+  // Badge y tarjeta de desbloqueo al día con lo que ve content.js: el valor
+  // de storage de initPaywall es el de apertura, este es el que se mantiene
+  // mientras la popup queda abierta sondeando.
+  if (
+    status.unlocked !== undefined ||
+    status.remainingFree !== undefined ||
+    status.freeLimit !== undefined ||
+    status.limitReached !== undefined
+  ) {
+    // status.limitReached es una bandera de la corrida (recién se pone en
+    // true cuando se intenta un START o un bucle choca con el tope): antes
+    // de ese primer intento puede seguir en false aunque remainingFree ya
+    // esté en 0. Se refuerza con los números, que STATUS sí recalcula
+    // siempre, para que la tarjeta se resalte sin esperar a ese intento.
+    const outOfFreeQuota = status.remainingFree !== undefined && status.remainingFree <= 0 && !status.unlocked;
+    setPaywallState({
+      unlocked: status.unlocked,
+      remainingFree: status.remainingFree,
+      freeLimit: status.freeLimit,
+      limitReached: !!status.limitReached || outOfFreeQuota
+    });
   }
 
   const n = status.removed ?? 0;
@@ -348,7 +653,7 @@ function renderStatus(status) {
     ring.classList.add("spinning");
     statusLine.classList.remove("idle");
     hintText.textContent = status.message || ui("hintRunning");
-    startBtn.disabled = true;
+    startBtnDisabledByRun = true;
     stopBtn.disabled = false;
   } else {
     // Que la corrida haya terminado no quiere decir que haya salido bien:
@@ -372,10 +677,11 @@ function renderStatus(status) {
     // Entre Detener y la salida real del bucle, content.js rechaza START
     // para no dejar dos bucles clickeando el mismo reproductor: Iniciar
     // queda apagado y el hint muestra su "Deteniendo…" hasta que termine.
-    startBtn.disabled = !!status.stopping;
+    startBtnDisabledByRun = !!status.stopping;
     stopBtn.disabled = true;
     if (status.finished) maybeShowRatePrompt(n);
   }
+  applyStartLock();
   lastRunning = status.running;
 }
 
@@ -424,7 +730,8 @@ speedGroup.addEventListener("click", async (e) => {
 });
 
 const thanksToast = document.getElementById("thanksToast");
-const donateCard = document.querySelector(".donate");
+// donateCard ya se tomó más arriba (junto con el resto del paywall) por su
+// id, que es el mismo elemento que antes se buscaba acá por su clase.
 let thanksTimer = null;
 
 function showThanks() {
@@ -445,6 +752,10 @@ startBtn.addEventListener("click", async () => {
     return;
   }
   const res = await sendToContent(tab.id, { action: "START", speed: selectedSpeed, lang: currentLang });
+  // START puede rechazar por tope gratuito alcanzado ({ ok:false,
+  // limitReached:true }): resalta la tarjeta de desbloqueo ya mismo, sin
+  // esperar al próximo sondeo de STATUS.
+  if (res && res.limitReached) setPaywallState({ limitReached: true });
   // Si START vuelve rechazado ({ ok: false, stopping: true }, el bucle
   // anterior todavía está frenando) o no llega, no arrancó nada y no se
   // agradece como si hubiera arrancado. El poll sigue igual y muestra

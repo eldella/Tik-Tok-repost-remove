@@ -156,6 +156,9 @@
   .wrap > .ring-zone  { animation-delay: 0.14s; }
   .wrap > .speed      { animation-delay: 0.22s; }
   .wrap > .buttons    { animation-delay: 0.30s; }
+  /* PRO y gratis nunca se ven a la vez: comparten el mismo lugar y el
+     mismo paso de la cascada de entrada. */
+  .wrap > .unlock     { animation-delay: 0.38s; }
   .wrap > .donate     { animation-delay: 0.38s; }
   .wrap > footer      { animation-delay: 0.46s; }
   @keyframes enter {
@@ -237,6 +240,14 @@
     padding: 1px 7px; letter-spacing: 0.6px;
     box-shadow: 0 0 8px rgba(37,244,238,0.25) inset;
     flex-shrink: 0;
+    transition: color 0.25s, border-color 0.25s, box-shadow 0.25s;
+  }
+  /* PRO: mismo chip, en tono dorado (--warn) en vez de cian, para que se
+     lea como un logro distinto de "gratis", no solo texto distinto. */
+  header .tag.pro {
+    color: var(--warn);
+    border-color: var(--warn);
+    box-shadow: 0 0 8px rgba(255,181,71,0.3) inset;
   }
   .subtitle { font-size: 11px; color: var(--text-dim); margin: 4px 0 14px; }
 
@@ -657,6 +668,137 @@
     transition-duration: 0.08s;
   }
 
+  /* ---------- Desbloqueo PRO ---------- */
+  .unlock {
+    position: relative;
+    background: rgba(37,244,238,0.06);
+    border: 1px solid rgba(37,244,238,0.35);
+    border-radius: 12px;
+    padding: 12px 14px;
+    text-align: center;
+    overflow: hidden;
+  }
+  .unlock::after {
+    content: "";
+    position: absolute; top: 0; left: -80%;
+    width: 40%; height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(254,44,85,0.12), transparent);
+    animation: shine 5s ease-in-out infinite;
+    pointer-events: none;
+  }
+  .unlock-title {
+    font-size: 12.5px; font-weight: 800; color: var(--text);
+    margin-bottom: 3px;
+  }
+  .unlock-desc {
+    font-size: 11px; color: var(--text-dim);
+    margin-bottom: 10px; line-height: 1.5;
+  }
+  #buyBtn {
+    width: 100%;
+    background: linear-gradient(120deg, var(--cyan), var(--violet) 55%, var(--magenta));
+    background-size: 220% 100%;
+    color: #06060a;
+    font-size: 12.5px; font-weight: 800;
+    border: none; border-radius: 9px;
+    padding: 10px 0;
+    cursor: pointer; font-family: inherit;
+    box-shadow: 0 3px 16px rgba(37,244,238,0.3);
+    transition:
+      transform 0.3s var(--spring),
+      box-shadow 0.3s ease,
+      background-position 0.4s ease,
+      opacity 0.2s;
+  }
+  #buyBtn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    background-position: 100% 0;
+    box-shadow: 0 6px 24px rgba(254,44,85,0.4);
+  }
+  #buyBtn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.96);
+    transition-duration: 0.08s;
+  }
+  #buyBtn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Divulgación "¿ya pagaste?": cerrada por defecto, no compite con el
+     botón de compra, que es la acción principal de la tarjeta. */
+  .unlock-activate { margin-top: 10px; text-align: left; }
+  .unlock-activate summary {
+    font-size: 10.5px; color: var(--text-dim);
+    cursor: pointer; list-style: none;
+    text-align: center;
+    transition: color 0.25s;
+  }
+  .unlock-activate summary::-webkit-details-marker { display: none; }
+  .unlock-activate summary:hover { color: var(--cyan); }
+  .unlock-activate[open] summary { color: var(--cyan); margin-bottom: 8px; }
+
+  .activate-row { display: flex; gap: 6px; }
+  #licenseKeyInput {
+    flex: 1; min-width: 0;
+    background: var(--bg-card);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 11px;
+    font-family: inherit;
+    padding: 8px 9px;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  #licenseKeyInput::placeholder { color: var(--text-dim); opacity: 0.7; }
+  #licenseKeyInput:hover { border-color: rgba(255,255,255,0.24); }
+  #licenseKeyInput:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  #activateBtn {
+    flex-shrink: 0;
+    background: rgba(37,244,238,0.12);
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    font-size: 11px; font-weight: 700;
+    border-radius: 8px;
+    padding: 8px 12px;
+    cursor: pointer; font-family: inherit;
+    transition: transform 0.25s var(--spring), background 0.25s, opacity 0.2s;
+  }
+  #activateBtn:hover:not(:disabled) { background: rgba(37,244,238,0.22); }
+  #activateBtn:active:not(:disabled) {
+    transform: scale(0.95);
+    transition-duration: 0.08s;
+  }
+  #activateBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Alto mínimo fijo para que el mensaje de error/éxito no empuje el resto
+     del popup al aparecer, mismo criterio que #hintText arriba. */
+  .activate-msg {
+    font-size: 10px; line-height: 1.45;
+    margin-top: 7px;
+    min-height: 13px;
+    color: var(--text-dim);
+  }
+  .activate-msg.error { color: var(--magenta); }
+  .activate-msg.ok { color: var(--ok); }
+
+  /* El tope alcanzado resalta la tarjeta de desbloqueo igual que el toast
+     de agradecimiento resalta la de donación (mismo ::before, misma
+     duración), pero en ámbar/magenta en vez de verde: esto es un límite,
+     no un agradecimiento. */
+  .unlock::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: 12px;
+    pointer-events: none;
+    opacity: 0;
+  }
+  .unlock.highlight::before {
+    animation: unlock-pulse 1.3s ease-in-out 3;
+  }
+  @keyframes unlock-pulse {
+    0%, 100% { opacity: 0; box-shadow: none; }
+    50%      { opacity: 1; box-shadow: 0 0 22px rgba(255,181,71,0.5), 0 0 12px rgba(254,44,85,0.35); }
+  }
+
   footer {
     margin-top: 11px; text-align: center;
     font-size: 9.5px; color: var(--text-dim);
@@ -869,7 +1011,9 @@
       <button data-lang="es" class="active">ES</button>
       <button data-lang="en">EN</button>
     </div>
-    <span class="tag" data-i18n="tagFree">GRATIS</span>
+    <!-- Texto dinámico: lo escribe popup.js (remainingFree / PRO), nunca
+         queda en el barrido genérico de data-i18n. -->
+    <span class="tag" id="badgeTag">GRATIS</span>
   </header>
   <p class="subtitle" data-i18n="subtitle">Modo cadena con reintentos automáticos y repesca de fallidos.</p>
 
@@ -912,7 +1056,33 @@
     <button id="stopBtn" data-i18n="stopBtn">Detener</button>
   </div>
 
-  <div class="donate">
+  <!-- 🔓 Tarjeta de desbloqueo PRO: ocupa el lugar de la de donación
+       mientras no haya una licencia activa. popup.js alterna [hidden]
+       entre esta y .donate; nunca se muestran las dos juntas. -->
+  <div class="unlock" id="unlockCard">
+    <p class="unlock-title" data-i18n="unlockTitle">Desbloqueá ilimitado</p>
+    <p class="unlock-desc" data-i18n="unlockDesc">$2.99, pago único. Eliminaciones ilimitadas para siempre.</p>
+    <button id="buyBtn" type="button"><span data-i18n="buyBtn">Comprar ahora</span></button>
+    <details class="unlock-activate" id="activateDetails">
+      <summary data-i18n="haveKey">¿Ya pagaste? Ingresá tu clave de licencia</summary>
+      <div class="activate-row">
+        <input
+          type="text"
+          id="licenseKeyInput"
+          autocomplete="off"
+          spellcheck="false"
+          data-i18n-aria="licenseKeyLabel"
+          aria-label="Clave de licencia"
+          data-i18n-placeholder="licenseKeyPlaceholder"
+          placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+        >
+        <button id="activateBtn" type="button">Activar</button>
+      </div>
+      <p class="activate-msg" id="activateMsg" role="status" aria-live="polite"></p>
+    </details>
+  </div>
+
+  <div class="donate" id="donateCard" hidden>
     <p id="donateText">Herramienta 100% gratuita, hoy y siempre.<br>Si te ahorró horas, invitame un cafecito ☕</p>
     <div class="donate-btns">
       <button id="donateBtn"><span class="heart">💛</span> <span data-i18n="donateBtn">Donar por PayPal</span></button>
@@ -972,6 +1142,7 @@
   </div>
 </div>
 
+<script src="license.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>
