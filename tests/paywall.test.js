@@ -178,3 +178,31 @@ test("without license.js loaded, content.js degrades to locked with the FREE_LIM
   assert.equal(status.limitReached, true);
   assert.equal(status.message, LIMIT_MSG_ES);
 });
+
+test("two back-to-back STARTs while the license state loads start a single loop", async (t) => {
+  const h = await profile(t, { storage: { lifetimeRemoved: 0 } });
+
+  const [first, second] = await Promise.all([start(h), start(h)]);
+  assert.deepEqual(first, { ok: true });
+  assert.deepEqual(second, { ok: true });
+
+  const status = await runToEnd(h);
+  assert.equal(status.removed, 3);
+  assert.equal(status.lifetimeRemoved, 3);
+  // One loop means one verified click per repost, never a second toggle.
+  assert.equal(h.tiktok.server.toggleClicks(), 3);
+  assert.equal(h.tiktok.server.repostedIds().length, 0);
+});
+
+test("a STOP sent while START is still loading the license state cancels the run", async (t) => {
+  const h = await profile(t, { storage: { lifetimeRemoved: 0 } });
+
+  const pendingStart = start(h);
+  await h.send({ action: "STOP" });
+  assert.deepEqual(await pendingStart, { ok: false });
+  await flushMicrotasks();
+
+  const status = await h.send({ action: "STATUS" });
+  assert.equal(status.running, false);
+  assert.equal(h.tiktok.server.toggleClicks(), 0);
+});

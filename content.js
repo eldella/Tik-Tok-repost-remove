@@ -336,6 +336,8 @@
   // true desde el primer START de este documento. Si START llega antes que la
   // lectura del espejo, esa lectura ya no toca nada: la corrida nueva manda.
   let startedSinceLoad = false;
+  // Un START está esperando leer licencia y contador de chrome.storage.
+  let startPending = false;
 
   // ---------------------------------------------------------------------------
   // Paywall: 100 bajas gratis de por vida, después hace falta una licencia
@@ -1685,8 +1687,22 @@
         // chrome.storage.onChanged ya debería haberlo reflejado, pero esto
         // nunca depende solo de eso. Sin red: loadLicenseState solo lee
         // chrome.storage.local.
+        // startPending cubre la espera de esa lectura: sin él, dos Iniciar
+        // seguidos pasan los dos los chequeos de arriba (running sigue en
+        // false) y arrancan dos bucles. Un Detener durante la espera lo baja
+        // y la corrida no arranca.
+        if (startPending) {
+          sendResponse({ ok: true });
+          break;
+        }
+        startPending = true;
         (async () => {
           await loadLicenseState();
+          if (!startPending) {
+            sendResponse({ ok: false });
+            return;
+          }
+          startPending = false;
           if (licenseIsLimitReached(lifetimeRemoved, cachedLicense)) {
             limitReached = true;
             statusMessage = t("limitReached", LICENSE_FREE_LIMIT);
@@ -1710,6 +1726,7 @@
 
       case "STOP":
         running = false;
+        startPending = false;
         // El bucle puede tardar unos segundos en enterarse (está en algún
         // sleep): mientras tanto el popup muestra que está frenando.
         if (loopActive) statusMessage = t("stopping");
