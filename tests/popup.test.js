@@ -324,6 +324,26 @@ test('el tope alcanzado sin PRO atenúa brevemente el resto de la popup, pero no
   assert.equal(header.style.opacity, "");
 });
 
+test("activar durante el atenuado del tope no deja la popup atenuada para siempre", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ local: { lifetimeRemoved: 100 }, fetchImpl });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "unlockCard").classList.contains("highlight"));
+  assert.equal(p.document.querySelector(".wrap").classList.contains("dim-siblings"), true);
+
+  // Activar en plena ventana de 340 ms del énfasis: la activación corre
+  // resetMotion(), que cancela el timer que iba a quitar el atenuado.
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => p.localData.license && p.localData.license.status === "active");
+  await waitFor(() => !p.document.querySelector(".wrap").classList.contains("dim-siblings"), { timeoutMs: 1500 });
+  assert.equal(p.document.querySelector(".wrap").classList.contains("dim-siblings"), false);
+});
+
 test('badge en el tope sin PRO muestra "Límite alcanzado" en vez de "0 gratis"', async (t) => {
   const p = loadPopup({ local: { lifetimeRemoved: 100 } });
   t.after(() => p.close());

@@ -242,6 +242,10 @@ function clearPendingMotionTimers() {
 function resetMotion() {
   clearPendingMotionTimers();
   cancelTrackedAnimations();
+  // El atenuado de hermanos se quita con un timer que acaba de cancelarse:
+  // sin esto, una activación que arranca durante el énfasis del tope dejaba
+  // la popup atenuada para siempre.
+  dimSiblings(false);
 }
 
 // Animate() seguro: en jsdom (tests) o cualquier runtime sin Web Animations
