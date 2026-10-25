@@ -10,7 +10,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://www.tiktok.com/*"
+    "https://www.tiktok.com/*",
+    "https://api.lemonsqueezy.com/*"
   ],
   "action": {
     "default_popup": "popup.html",
@@ -24,7 +25,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.tiktok.com/*"],
-      "js": ["content.js"],
+      "js": ["license.js", "content.js"],
       "run_at": "document_idle"
     }
   ],
