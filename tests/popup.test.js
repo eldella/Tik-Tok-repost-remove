@@ -413,17 +413,85 @@ test("activar con éxito guarda en local y sync, termina en PRO con Iniciar habi
   assert.equal(el(p, "unlockCard").hidden, true);
   assert.equal(el(p, "donateCard").hidden, false);
 
-  // playPaidSequence corre fases hasta ~1.65s después de activar (ver
-  // popup.js): pasado ese tiempo no debe quedar ninguna clase ni nodo de
-  // la celebración vivo (idempotencia/limpieza, no solo el resultado).
+  // playPaidConfirmation corre hasta ~1.75s después de activar (ver
+  // popup.js): pasado ese tiempo no debe quedar el overlay, ninguna de sus
+  // clases, ni el botón Iniciar vacío (idempotencia/limpieza, no solo el
+  // resultado final).
   await waitFor(
     () =>
-      !el(p, "ring").classList.contains("success") &&
-      !el(p, "badgeTag").classList.contains("shine") &&
-      !el(p, "borderSweep").classList.contains("sweep") &&
-      el(p, "ringConfetti").children.length === 0,
+      !el(p, "payOverlay").classList.contains("show") &&
+      !el(p, "payOverlay").classList.contains("check-drawn") &&
+      !el(p, "payOverlay").classList.contains("text-shown") &&
+      el(p, "startBtnLabel").textContent === "Iniciar limpieza" &&
+      el(p, "startBtnLabel").style.opacity === "",
     { timeoutMs: 4000 }
   );
+});
+
+test("activar con éxito muestra la confirmación de pago con un check centrado, fuera del anillo rotado", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ fetchImpl });
+  t.after(() => p.close());
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "payOverlay").classList.contains("show"));
+  // El check vive en su propio SVG, nunca en el del anillo (que está
+  // rotado -90deg para el progreso de limpieza — ahí quedaba desalineado).
+  const checkPath = p.document.getElementById("payCheckPath");
+  assert.ok(checkPath);
+  assert.equal(el(p, "ring").contains(checkPath), false);
+
+  await waitFor(() => el(p, "payOverlay").classList.contains("check-drawn"));
+  await waitFor(() => el(p, "payOverlay").classList.contains("text-shown"));
+  assert.equal(el(p, "payOverlayText").textContent, "¡Listo! Ya sos PRO");
+
+  await waitFor(() => !el(p, "payOverlay").classList.contains("show"), { timeoutMs: 3000 });
+  assert.equal(el(p, "badgeTag").textContent, "PRO");
+  assert.equal(el(p, "startBtn").disabled, false);
+  assert.equal(p.document.querySelector(".wrap").classList.contains("pay-active"), false);
+});
+
+test("Escape cierra la confirmación de pago antes de tiempo, sin dejar nada colgado", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ fetchImpl });
+  t.after(() => p.close());
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "payOverlay").classList.contains("show"));
+
+  p.document.dispatchEvent(new p.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+  await waitFor(() => !el(p, "payOverlay").classList.contains("show"));
+  assert.equal(el(p, "payOverlay").classList.contains("check-drawn"), false);
+  assert.equal(el(p, "payOverlay").classList.contains("text-shown"), false);
+  assert.equal(el(p, "startBtnLabel").textContent, "Iniciar limpieza");
+  assert.equal(p.document.activeElement, el(p, "startBtn"));
+});
+
+test("con prefers-reduced-motion la confirmación de pago salta el trazo del check y se cierra bastante más rápido", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ fetchImpl, reducedMotion: true });
+  t.after(() => p.close());
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "payOverlay").classList.contains("show"));
+  // Sin la demora de 150ms + 380ms del trazo del check (ver
+  // playPaidConfirmation: reduced ? 0 : ...), queda "dibujado" casi ya.
+  await waitFor(() => el(p, "payOverlay").classList.contains("check-drawn"), { timeoutMs: 200 });
+  // Y se cierra bastante antes que el ~1.75s del camino normal.
+  await waitFor(() => !el(p, "payOverlay").classList.contains("show"), { timeoutMs: 1200 });
 });
 
 test("un error de activación sacude el input (.shake) y no deja .input-error", async (t) => {

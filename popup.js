@@ -73,7 +73,10 @@ const UI = {
     errWrongProduct: "Esa clave no corresponde a este producto.",
     // Botón Iniciar cuando el tope gratuito ya se alcanzó (ver
     // updateStartButtonLabel): en vez de arrancar, abre la compra.
-    startUnlockLabel: "Desbloquear — $2.99"
+    startUnlockLabel: "Desbloquear — $2.99",
+    // Texto bajo el check de la confirmación de pago (ver
+    // playPaidConfirmation) — también se anuncia por activateMsg.
+    paidDone: "¡Listo! Ya sos PRO"
   },
   en: {
     appTitle: "TikTok Repost Remover",
@@ -134,7 +137,8 @@ const UI = {
     errInvalid: "That key isn't valid.",
     errLimit: "This key reached its device limit.",
     errWrongProduct: "That key doesn't match this product.",
-    startUnlockLabel: "Unlock — $2.99"
+    startUnlockLabel: "Unlock — $2.99",
+    paidDone: "Done! You're PRO"
   }
 };
 
@@ -180,7 +184,6 @@ const License = (typeof RepostLicense !== "undefined" && RepostLicense) || null;
 // cambiar la preferencia del sistema mientras la popup sigue abierta.
 // ---------------------------------------------------------------------------
 const EASE_APPLE = "cubic-bezier(0.16, 1, 0.3, 1)";
-const EASE_SPRING = "cubic-bezier(0.34, 1.56, 0.64, 1)";
 const RING_CIRCUMFERENCE = 219;
 
 function motionOn() {
@@ -219,8 +222,8 @@ function cancelTrackedAnimations() {
 }
 
 // Timers de una secuencia en curso (setTimeout de las fases de
-// playPaidSequence/runActivationLoader), para poder cortarla a mitad de
-// camino sin que una fase vieja siga disparando sobre el estado nuevo.
+// playPaidConfirmation/runActivationLoader), para poder cortarla a mitad
+// de camino sin que una fase vieja siga disparando sobre el estado nuevo.
 let pendingMotionTimers = [];
 function scheduleMotion(fn, delay) {
   const id = setTimeout(fn, delay);
@@ -584,153 +587,77 @@ function shakeInput() {
   setTimeout(() => licenseKeyInput.classList.remove("shake"), 320);
 }
 
-// ---------- Instante "pagado": la secuencia focal, de un solo uso ----------
-function revertRingToIdle() {
-  if (ring) ring.classList.remove("success");
-  if (ringSvgBar) {
-    ringSvgBar.style.stroke = "";
-    ringSvgBar.style.opacity = "";
-    ringSvgBar.style.strokeDashoffset = "";
-  }
-  if (ringCometArc) {
-    ringCometArc.style.opacity = "";
-    ringCometArc.style.animation = "";
-  }
-  if (ringGlyph) ringGlyph.style.opacity = "";
-  [glyphCheck, glyphInfinity].forEach((g) => {
-    if (!g) return;
-    g.style.opacity = "";
-    g.style.strokeDashoffset = "";
-  });
-}
+// ---------- Instante "pagado": confirmación estilo Apple Pay ----------
+// Vive en su propio overlay (#payOverlay), nunca en el SVG del anillo
+// (rotado -90deg para el progreso de limpieza — meterle un check ahí lo
+// dejaba desalineado y el "∞" se leía como un "8" vertical). Un solo
+// Set de clases decide todo lo visual desde CSS; acá solo hay timing.
+let payOverlayOpen = false;
 
-function spawnConfetti() {
-  if (!ringConfetti || !motionOn()) return;
-  const colors = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
-  const count = 12;
-  for (let i = 0; i < count; i++) {
-    const bit = document.createElement("span");
-    bit.className = "bit";
-    const color = colors[i % colors.length];
-    bit.style.background = color;
-    bit.style.boxShadow = `0 0 5px ${color}`;
-    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
-    const dist = 30 + Math.random() * 18;
-    const dx = Math.cos(angle) * dist - 2;
-    const dy = Math.sin(angle) * dist - 2;
-    ringConfetti.appendChild(bit);
-    const anim = waapi(
-      bit,
-      [
-        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
-        { transform: `translate(${dx}px, ${dy}px) scale(0.4)`, opacity: 0 }
-      ],
-      { duration: 550 + Math.random() * 150, easing: EASE_APPLE, fill: "forwards" }
-    );
-    const cleanup = () => bit.remove();
-    if (anim) {
-      trackAnimation(anim);
-      anim.finished.then(cleanup).catch(cleanup);
-    } else {
-      cleanup();
+// Punto de salida único para el texto del botón Iniciar: nunca depende de
+// que un crossfade anterior (morphStartButtonLabel) haya terminado — si
+// algo quedó a mitad de camino, esto lo cancela y lo pisa directo, así el
+// botón jamás puede terminar vacío.
+function finalizeStartLabel() {
+  startLabelLocked = false;
+  startLabelInitialized = true;
+  if (!startBtnLabel) return;
+  try {
+    if (typeof startBtnLabel.getAnimations === "function") {
+      startBtnLabel.getAnimations().forEach((a) => a.cancel());
     }
-  }
+  } catch (e) {}
+  startBtnLabel.textContent = ui("startBtn");
+  startBtnLabel.style.opacity = "";
+  startBtnLabel.style.transform = "";
 }
 
-// Idempotente/interrumpible: resetMotion() al principio corta cualquier
-// secuencia anterior (doble activación en la misma ventana), y cada fase
-// solo toca estilos/clases propios — nunca deja un nodo de confeti vivo ni
-// una clase pegada, porque revertRingToIdle() al final limpia todo.
-function playPaidSequence() {
+// Click en cualquier parte del overlay o Escape lo cierra ya mismo (ver
+// los listeners más abajo). Idempotente: llamarla sin overlay abierto, o
+// dos veces seguidas, no hace nada raro.
+function dismissPayOverlay() {
+  if (!payOverlayOpen) return;
+  payOverlayOpen = false;
+  clearPendingMotionTimers();
+  if (payOverlay) payOverlay.classList.remove("show", "check-drawn", "text-shown");
+  if (wrapEl) wrapEl.classList.remove("pay-active");
+  finalizeStartLabel();
+  startBtn.focus({ preventScroll: true });
+}
+
+// Interrumpible/idempotente: resetMotion() corta cualquier corrida previa
+// (doble activación en la misma ventana) antes de empezar una nueva. Para
+// cuando esto se llama, setPaywallState() ya puso el badge/tarjeta en su
+// estado final PRO — el overlay solo tapa la transición, nunca la decide.
+function playPaidConfirmation() {
   resetMotion();
+  if (!payOverlay) return;
+  payOverlayOpen = true;
+
   const reduced = !motionOn();
+  const checkDelay = reduced ? 0 : 150;
+  const checkDuration = reduced ? 0 : 380;
+  const textDelay = checkDelay + checkDuration + 20;
+  const textFade = reduced ? 0 : 300;
+  const holdMs = 900;
 
-  setRingLoading(false);
-  if (ringCometArc) {
-    ringCometArc.style.opacity = "0";
-    ringCometArc.style.animation = "none";
-  }
-  if (ring) ring.classList.add("success");
-  if (ringSvgBar) {
-    ringSvgBar.style.stroke = "url(#brandGrad3)";
-    ringSvgBar.style.opacity = "1";
-    if (reduced) {
-      ringSvgBar.style.strokeDashoffset = "0";
-    } else {
-      ringSvgBar.style.strokeDashoffset = "192";
-      trackAnimation(
-        waapi(ringSvgBar, [{ strokeDashoffset: 192 }, { strokeDashoffset: 0 }], {
-          duration: 200,
-          easing: EASE_APPLE,
-          fill: "forwards"
-        })
-      );
-    }
-  }
+  payOverlay.classList.add("show");
+  if (wrapEl) wrapEl.classList.add("pay-active");
 
   scheduleMotion(() => {
-    if (ring && !reduced) {
-      trackAnimation(
-        waapi(ring, [{ transform: "scale(1)" }, { transform: "scale(1.06)" }, { transform: "scale(1)" }], {
-          duration: 260,
-          easing: EASE_SPRING
-        })
-      );
-    }
-    if (ringGlyph) ringGlyph.style.opacity = "1";
-    if (glyphCheck) {
-      glyphCheck.style.opacity = "1";
-      if (reduced) {
-        glyphCheck.style.strokeDashoffset = "0";
-      } else {
-        trackAnimation(
-          waapi(glyphCheck, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], {
-            duration: 250,
-            easing: EASE_APPLE,
-            fill: "forwards"
-          })
-        );
-      }
-    }
-  }, 150);
+    payOverlay.classList.add("check-drawn");
+  }, checkDelay);
 
   scheduleMotion(() => {
-    if (glyphCheck && glyphInfinity) {
-      glyphInfinity.style.opacity = "1";
-      if (reduced) {
-        glyphCheck.style.opacity = "0";
-        glyphInfinity.style.strokeDashoffset = "0";
-      } else {
-        trackAnimation(waapi(glyphCheck, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: EASE_APPLE, fill: "forwards" }));
-        trackAnimation(waapi(glyphInfinity, [{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: EASE_APPLE, fill: "forwards" }));
-        trackAnimation(
-          waapi(glyphInfinity, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], {
-            duration: 220,
-            easing: EASE_APPLE,
-            fill: "forwards"
-          })
-        );
-      }
-    }
-    spawnConfetti();
-  }, 400);
+    const text = ui("paidDone");
+    if (payOverlayText) payOverlayText.textContent = text;
+    payOverlay.classList.add("text-shown");
+    // Mismo aria-live que el resto de la activación (ver T3b): un solo
+    // canal anunciado, no uno nuevo por cada paso.
+    announceActivating(text);
+  }, textDelay);
 
-  scheduleMotion(() => {
-    badgeTag.classList.add("shine");
-    setTimeout(() => badgeTag.classList.remove("shine"), 700);
-    playUnlockSheetExit();
-    startLabelLocked = false;
-    morphStartButtonLabel(ui("startBtn"));
-  }, 500);
-
-  scheduleMotion(() => {
-    if (borderSweep) {
-      borderSweep.classList.add("sweep");
-      setTimeout(() => borderSweep.classList.remove("sweep"), 950);
-    }
-  }, 700);
-
-  scheduleMotion(revertRingToIdle, 1650);
+  scheduleMotion(dismissPayOverlay, textDelay + textFade + holdMs);
 }
 
 const badgeTag = document.getElementById("badgeTag");
@@ -745,19 +672,8 @@ const licenseKeyInput = document.getElementById("licenseKeyInput");
 const activateBtn = document.getElementById("activateBtn");
 const activateMsg = document.getElementById("activateMsg");
 const startBtnLabel = document.getElementById("startBtnLabel");
-
-// ---------------------------------------------------------------------------
-// Elementos de la coreografía del anillo (cargando licencia / instante
-// pagado). Todas opcionales por si algún día se recorta el markup en un
-// test: motionOn() de abajo revisa que existan antes de animar.
-// ---------------------------------------------------------------------------
-const ringSvgBar = ring ? ring.querySelector(".bar") : null;
-const ringCometArc = ring ? ring.querySelector(".comet-arc") : null;
-const ringGlyph = ring ? ring.querySelector(".ring-glyph") : null;
-const glyphCheck = ring ? ring.querySelector(".glyph-check") : null;
-const glyphInfinity = ring ? ring.querySelector(".glyph-infinity") : null;
-const ringConfetti = document.getElementById("ringConfetti");
-const borderSweep = document.getElementById("borderSweep");
+const payOverlay = document.getElementById("payOverlay");
+const payOverlayText = document.getElementById("payOverlayText");
 
 // Licencia tal como la devolvió el merge local+sync, para poder revalidarla
 // y para saber qué guardar si cambia. El resto del estado de pago vive en
@@ -810,8 +726,7 @@ function setActivateLoading(loading) {
   activateBtn.textContent = ui(loading ? "activateBtnLoading" : "activateBtn");
 }
 
-// Pinta el badge (GRATIS/N gratis/Límite alcanzado vs PRO) y decide qué
-// tarjeta se ve.
+// Pinta el badge (GRATIS/N gratis vs PRO) y decide qué tarjeta se ve.
 function renderBadge() {
   // Tope alcanzado y sin PRO: "Límite alcanzado"/"Limit reached" en vez de
   // "0 gratis", que no explicaba nada. Mismo token --warn que PRO (chip
@@ -970,10 +885,10 @@ async function handleActivate() {
     activateMsg.classList.add("ok");
     clearAwaitingPayment();
     setPaywallState({ unlocked: true, limitReached: false });
-    playPaidSequence();
-    // El foco sigue al botón que vuelve a estar disponible, no se queda en
-    // un input que ya hizo su trabajo.
-    startBtn.focus({ preventScroll: true });
+    playPaidConfirmation();
+    // El foco se mueve a Iniciar cuando el overlay de confirmación termina
+    // de disolverse (ver dismissPayOverlay), no antes: mientras tapa la
+    // pantalla no tiene sentido mover el foco a algo que no se ve todavía.
     // content.js la recoge sola: chrome.storage.onChanged en una corrida
     // activa, o el próximo START si está detenido.
   } else {
@@ -1082,6 +997,15 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   persistRateState({ snoozeUntil: Date.now() + RATE_SNOOZE_MS });
   closeRatePrompt();
+});
+
+// Confirmación de pago: click en cualquier parte del overlay, o Escape,
+// la cierra ya mismo (ver dismissPayOverlay).
+if (payOverlay) payOverlay.addEventListener("click", dismissPayOverlay);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !payOverlayOpen) return;
+  e.preventDefault();
+  dismissPayOverlay();
 });
 
 let selectedSpeed = "rapido";
