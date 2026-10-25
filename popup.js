@@ -70,16 +70,26 @@ const UI = {
     buyBtn: "Comprar ahora",
     buyBtnUnavailable: "Todavía no configuramos el pago. Volvé a intentarlo más adelante.",
     haveKey: "¿Ya pagaste? Ingresá tu clave de licencia",
+    // Variante de haveKey cuando se vuelve del checkout sin haber activado
+    // aún (ver enterAwaitingMode): más directa, ya sabe que fue a pagar.
+    awaitingHeadline: "¿Ya pagaste? Pegá tu clave",
     licenseKeyLabel: "Clave de licencia",
     licenseKeyPlaceholder: "XXXX-XXXX-XXXX-XXXX-XXXX",
     activateBtn: "Activar",
     activateBtnLoading: "Activando…",
+    // Texto del anillo mientras se activa (ver runActivationLoader).
+    activatingVerifying: "Verificando clave…",
+    activatingNow: "Activando…",
+    activatingSlow: "Esto está tardando más de lo normal…",
     activateSuccess: "¡Listo! Ya tenés acceso ilimitado.",
     errEmpty: "Ingresá una clave de licencia.",
     errNetwork: "No pudimos conectar con el servidor de licencias. Revisá tu conexión e intentá de nuevo.",
     errInvalid: "Esa clave no es válida.",
     errLimit: "Esa clave llegó a su límite de dispositivos.",
-    errWrongProduct: "Esa clave no corresponde a este producto."
+    errWrongProduct: "Esa clave no corresponde a este producto.",
+    // Botón Iniciar cuando el tope gratuito ya se alcanzó (ver
+    // updateStartButtonLabel): en vez de arrancar, abre la compra.
+    startUnlockLabel: "Desbloquear — $2.99"
   },
   en: {
     appTitle: "TikTok Repost Remover",
@@ -127,16 +137,21 @@ const UI = {
     buyBtn: "Buy now",
     buyBtnUnavailable: "Checkout isn't set up yet. Try again later.",
     haveKey: "Already paid? Enter your license key",
+    awaitingHeadline: "Already paid? Paste your key",
     licenseKeyLabel: "License key",
     licenseKeyPlaceholder: "XXXX-XXXX-XXXX-XXXX-XXXX",
     activateBtn: "Activate",
     activateBtnLoading: "Activating…",
+    activatingVerifying: "Verifying key…",
+    activatingNow: "Activating…",
+    activatingSlow: "This is taking longer than usual…",
     activateSuccess: "You're all set! Unlimited access is unlocked.",
     errEmpty: "Enter a license key.",
     errNetwork: "Couldn't reach the license server. Check your connection and try again.",
     errInvalid: "That key isn't valid.",
     errLimit: "This key reached its device limit.",
-    errWrongProduct: "That key doesn't match this product."
+    errWrongProduct: "That key doesn't match this product.",
+    startUnlockLabel: "Unlock — $2.99"
   }
 };
 
@@ -174,15 +189,578 @@ const dolarappChip = document.getElementById("dolarappChip");
 // contador ni activación (badge en blanco, tarjeta de compra sin efecto).
 const License = (typeof RepostLicense !== "undefined" && RepostLicense) || null;
 
+// ---------------------------------------------------------------------------
+// Motion: coreografía del desbloqueo (T3b). Nada de esto decide estado de
+// pago — solo lo representa. Todo pasa por Web Animations API (nunca CSS
+// @keyframes para esto: así una secuencia nueva siempre puede cancelar a la
+// anterior sin pelear por prioridad en la cascada) salvo donde se anota lo
+// contrario. Cada función chequea motionOn()/transparencyOn() en el
+// instante en que corre, no una vez al cargar, porque el usuario puede
+// cambiar la preferencia del sistema mientras la popup sigue abierta.
+// ---------------------------------------------------------------------------
+const EASE_APPLE = "cubic-bezier(0.16, 1, 0.3, 1)";
+const EASE_SPRING = "cubic-bezier(0.34, 1.56, 0.64, 1)";
+const RING_CIRCUMFERENCE = 219;
+
+function motionOn() {
+  try {
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (e) {
+    return true;
+  }
+}
+
+function transparencyOn() {
+  try {
+    return !window.matchMedia("(prefers-reduced-transparency: reduce)").matches;
+  } catch (e) {
+    return true;
+  }
+}
+
+// Cualquier Animation de Web Animations API que una secuencia deje viva se
+// guarda acá para poder cancelarla si otra secuencia arranca encima
+// (reabrir la popup no hace falta: cada apertura es un contexto de JS
+// nuevo, así que lo único que puede solaparse es dos corridas en la MISMA
+// ventana — doble activación, por ejemplo).
+let activeMotionAnimations = [];
+function trackAnimation(anim) {
+  if (anim) activeMotionAnimations.push(anim);
+  return anim;
+}
+function cancelTrackedAnimations() {
+  activeMotionAnimations.forEach((a) => {
+    try {
+      a.cancel();
+    } catch (e) {}
+  });
+  activeMotionAnimations = [];
+}
+
+// Timers de una secuencia en curso (setTimeout de las fases de
+// playPaidSequence/runActivationLoader), para poder cortarla a mitad de
+// camino sin que una fase vieja siga disparando sobre el estado nuevo.
+let pendingMotionTimers = [];
+function scheduleMotion(fn, delay) {
+  const id = setTimeout(fn, delay);
+  pendingMotionTimers.push(id);
+  return id;
+}
+function clearPendingMotionTimers() {
+  pendingMotionTimers.forEach((id) => clearTimeout(id));
+  pendingMotionTimers = [];
+}
+
+// Punto único por el que cualquier secuencia nueva (loader de activación,
+// secuencia de pago, incluso un cierre de tarjeta) empieza: corta lo que
+// estuviera animando antes. Así una doble activación o un cierre/apertura
+// rápido de la popup nunca deja clases pegadas ni nodos de confeti vivos.
+function resetMotion() {
+  clearPendingMotionTimers();
+  cancelTrackedAnimations();
+}
+
+// Animate() seguro: en jsdom (tests) o cualquier runtime sin Web Animations
+// API, el gesto decorativo simplemente no corre — el estado real (texto,
+// hidden, clases) nunca depende de esto, se aplica aparte, siempre.
+function waapi(el, keyframes, options) {
+  if (!el || typeof el.animate !== "function") return null;
+  try {
+    return el.animate(keyframes, options);
+  } catch (e) {
+    return null;
+  }
+}
+
+// ---------- Botón Iniciar: crossfade con "Desbloquear — $2.99" ----------
+let startLabelLocked = false;
+// La primera vez solo pinta (sin crossfade), aunque la popup abra ya al
+// tope: el gesto es para una transición en vivo, no para el estado con el
+// que arrancó la ventana.
+let startLabelInitialized = false;
+
+function morphStartButtonLabel(text) {
+  if (!startBtnLabel) {
+    return;
+  }
+  const reduced = !motionOn();
+  const outFrames = reduced
+    ? [{ opacity: 1 }, { opacity: 0 }]
+    : [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.94)" }];
+  const inFrames = reduced
+    ? [{ opacity: 0 }, { opacity: 1 }]
+    : [{ opacity: 0, transform: "scale(0.94)" }, { opacity: 1, transform: "scale(1)" }];
+  const apply = () => {
+    startBtnLabel.textContent = text;
+    waapi(startBtnLabel, inFrames, { duration: reduced ? 100 : 150, easing: EASE_APPLE, fill: "forwards" });
+  };
+  const outAnim = waapi(startBtnLabel, outFrames, { duration: reduced ? 90 : 130, easing: EASE_APPLE, fill: "forwards" });
+  if (outAnim) {
+    trackAnimation(outAnim);
+    outAnim.finished.then(apply).catch(apply);
+  } else {
+    apply();
+  }
+}
+
+// Único punto que decide qué dice el botón Iniciar; applyStartLock() lo
+// llama en cada recálculo (poll, START, cambio de idioma, activación).
+function updateStartButtonLabel() {
+  const shouldLock = paywallLimitReached && !paywallUnlocked;
+  const text = shouldLock ? ui("startUnlockLabel") : ui("startBtn");
+  if (!startLabelInitialized || shouldLock === startLabelLocked) {
+    startLabelInitialized = true;
+    startLabelLocked = shouldLock;
+    if (startBtnLabel) startBtnLabel.textContent = text;
+    return;
+  }
+  startLabelLocked = shouldLock;
+  morphStartButtonLabel(text);
+}
+
+// ---------- Tarjeta de desbloqueo: aparece/desaparece como una hoja ----------
+// unlockCardShown no es unlockCard.hidden: es el último estado que esta
+// coreografía ya sabe que pintó, para no volver a animar un renderBadge()
+// que repite el mismo estado (el sondeo llama a esto cada 800ms). Se
+// inicializa más abajo, junto con el resto del estado del paywall (hace
+// falta que unlockCard ya exista).
+let unlockCardShown;
+// Se pone en true justo después de la primera lectura real de storage en
+// initPaywall(). Antes de eso, cualquier diferencia contra el valor por
+// defecto del markup es el asentamiento inicial, no una transición en
+// vivo: se pinta directo, sin la animación de hoja (si no, un usuario PRO
+// vería un "dissolve" cada vez que abre la popup, solo por ir de lo que
+// trae el HTML a lo que dice su storage real).
+let paywallStateSettled = false;
+
+function syncUnlockCardVisibility(shouldShow) {
+  if (shouldShow === unlockCardShown) return;
+  unlockCardShown = shouldShow;
+  if (!paywallStateSettled) {
+    unlockCard.hidden = !shouldShow;
+    donateCard.hidden = shouldShow;
+    unlockCard.classList.remove("highlight");
+    return;
+  }
+  if (shouldShow) {
+    playUnlockSheetEnter();
+  } else {
+    playUnlockSheetExit();
+  }
+}
+
+function playUnlockSheetEnter() {
+  donateCard.hidden = true;
+  unlockCard.hidden = false;
+  unlockCard.classList.remove("highlight");
+  const reduced = !motionOn();
+  const keyframes = reduced
+    ? [{ opacity: 0 }, { opacity: 1 }]
+    : transparencyOn()
+      ? [
+          { opacity: 0, transform: "translateY(22px) scale(0.97)", filter: "blur(6px)" },
+          { opacity: 1, transform: "translateY(0) scale(1)", filter: "blur(0)" }
+        ]
+      : [
+          { opacity: 0, transform: "translateY(22px) scale(0.97)" },
+          { opacity: 1, transform: "translateY(0) scale(1)" }
+        ];
+  trackAnimation(waapi(unlockCard, keyframes, { duration: reduced ? 160 : 350, easing: EASE_APPLE }));
+}
+
+function playUnlockSheetExit() {
+  const finalize = () => {
+    unlockCard.hidden = true;
+    unlockCard.classList.remove("highlight");
+    donateCard.hidden = false;
+    unlockCard.style.opacity = "";
+    unlockCard.style.transform = "";
+    unlockCard.style.filter = "";
+  };
+  const reduced = !motionOn();
+  const keyframes = reduced
+    ? [{ opacity: 1 }, { opacity: 0 }]
+    : transparencyOn()
+      ? [
+          { opacity: 1, transform: "scale(1)", filter: "blur(0)" },
+          { opacity: 0, transform: "scale(0.96)", filter: "blur(6px)" }
+        ]
+      : [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.96)" }];
+  const anim = waapi(unlockCard, keyframes, { duration: reduced ? 160 : 300, easing: EASE_APPLE, fill: "forwards" });
+  if (!anim) {
+    finalize();
+    return;
+  }
+  trackAnimation(anim);
+  anim.finished.then(finalize).catch(finalize);
+}
+
+// Resto de la popup atenuado brevemente detrás de la tarjeta, nunca la
+// tarjeta misma. Solo opacidad: válido tal cual bajo movimiento reducido.
+const DIM_SIBLINGS_SELECTOR = ".wrap > *:not(.unlock):not(#borderSweep)";
+function dimSiblings(dim) {
+  document.querySelectorAll(DIM_SIBLINGS_SELECTOR).forEach((el) => {
+    trackAnimation(
+      waapi(
+        el,
+        dim ? [{ opacity: 1 }, { opacity: 0.55 }] : [{ opacity: 0.55 }, { opacity: 1 }],
+        { duration: 320, easing: EASE_APPLE, fill: "forwards" }
+      )
+    );
+  });
+}
+
+function punchUnlockCard() {
+  if (!motionOn()) return;
+  waapi(
+    unlockCard,
+    [
+      { transform: "translateY(0)", opacity: 1 },
+      { transform: "translateY(6px)", opacity: 0.85 },
+      { transform: "translateY(0)", opacity: 1 }
+    ],
+    { duration: 360, easing: EASE_APPLE }
+  );
+}
+
+// Se dispara una sola vez por cada transición a "tope alcanzado" (no en
+// cada poll que repita el mismo estado — ver renderBadge).
+function pulseLimitReachedCard() {
+  unlockCard.classList.add("highlight");
+  dimSiblings(true);
+  punchUnlockCard();
+  scheduleMotion(() => dimSiblings(false), 340);
+}
+
+// ---------- "¿Ya pagaste?": modo a la espera tras volver del checkout ----------
+const CHECKOUT_AWAIT_MS = 24 * 60 * 60 * 1000;
+let awaitingPayment = false;
+
+function stopAwaitingBreath() {
+  if (activateSummary) activateSummary.classList.remove("breathing");
+}
+
+function enterAwaitingMode() {
+  awaitingPayment = true;
+  if (activateDetails) activateDetails.open = true;
+  if (activateSummary) {
+    activateSummary.dataset.i18n = "awaitingHeadline";
+    activateSummary.textContent = ui("awaitingHeadline");
+    if (motionOn()) activateSummary.classList.add("breathing");
+  }
+  if (licenseKeyInput) licenseKeyInput.focus({ preventScroll: true });
+}
+
+// No confundir con stopAwaitingBreath: esto además borra checkoutOpenedAt
+// y devuelve el título de la divulgación al genérico, para cuando la
+// activación ya se resolvió (con éxito).
+function clearAwaitingPayment() {
+  awaitingPayment = false;
+  stopAwaitingBreath();
+  if (activateSummary && activateSummary.dataset.i18n === "awaitingHeadline") {
+    activateSummary.dataset.i18n = "haveKey";
+    activateSummary.textContent = ui("haveKey");
+  }
+  try {
+    chrome.storage.local.remove("checkoutOpenedAt");
+  } catch (e) {}
+}
+
+async function checkAwaitingPayment() {
+  try {
+    const result = await chrome.storage.local.get("checkoutOpenedAt");
+    const openedAt = (result && result.checkoutOpenedAt) || 0;
+    if (openedAt && Date.now() - openedAt < CHECKOUT_AWAIT_MS && !paywallUnlocked) {
+      enterAwaitingMode();
+    }
+  } catch (e) {}
+}
+
+function openCheckout() {
+  const url = License && License.CHECKOUT_URL;
+  if (!url) return;
+  try {
+    chrome.storage.local.set({ checkoutOpenedAt: Date.now() });
+  } catch (e) {}
+  chrome.tabs.create({ url });
+}
+
+// ---------- Activando: pastilla FLIP + anillo-cometa + texto de estado ----------
+function flipKeyToRing() {
+  if (!motionOn() || !licenseKeyInput || !ring) return;
+  if (typeof licenseKeyInput.getBoundingClientRect !== "function") return;
+  const startRect = licenseKeyInput.getBoundingClientRect();
+  const endRect = ring.getBoundingClientRect();
+  if (!startRect.width && !endRect.width) return; // jsdom sin layout real
+
+  const pill = document.createElement("span");
+  pill.className = "key-pill";
+  pill.textContent = "••••";
+  pill.style.left = `${startRect.left + 8}px`;
+  pill.style.top = `${startRect.top + startRect.height / 2 - 9}px`;
+  document.body.appendChild(pill);
+
+  const dx = endRect.left + endRect.width / 2 - (startRect.left + 8) - 15;
+  const dy = endRect.top + endRect.height / 2 - (startRect.top + startRect.height / 2);
+  const anim = waapi(
+    pill,
+    [
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: `translate(${dx}px, ${dy}px) scale(0.25)`, opacity: 0 }
+    ],
+    { duration: 320, easing: EASE_APPLE, fill: "forwards" }
+  );
+  const cleanup = () => pill.remove();
+  if (anim) {
+    trackAnimation(anim);
+    anim.finished.then(cleanup).catch(cleanup);
+  } else {
+    cleanup();
+  }
+}
+
+function setRingLoading(on) {
+  if (ring) ring.classList.toggle("loading", on);
+}
+
+function announceActivating(text) {
+  if (!activateMsg) return;
+  activateMsg.classList.remove("error", "ok");
+  const apply = () => {
+    activateMsg.textContent = text;
+  };
+  const outAnim = waapi(activateMsg, [{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: EASE_APPLE, fill: "forwards" });
+  if (!outAnim) {
+    apply();
+    return;
+  }
+  trackAnimation(outAnim);
+  outAnim.finished
+    .then(() => {
+      apply();
+      waapi(activateMsg, [{ opacity: 0 }, { opacity: 1 }], { duration: 130, easing: EASE_APPLE, fill: "forwards" });
+    })
+    .catch(apply);
+}
+
+let activationActive = false;
+let activationTimers = [];
+
+function startActivationLoader() {
+  resetMotion();
+  activationActive = true;
+  setRingLoading(true);
+  flipKeyToRing();
+  announceActivating(ui("activatingVerifying"));
+  activationTimers.push(
+    setTimeout(() => {
+      if (activationActive) announceActivating(ui("activatingNow"));
+    }, 700)
+  );
+  activationTimers.push(
+    setTimeout(() => {
+      if (activationActive) announceActivating(ui("activatingSlow"));
+    }, 3000)
+  );
+}
+
+function stopActivationLoader() {
+  activationActive = false;
+  activationTimers.forEach((id) => clearTimeout(id));
+  activationTimers = [];
+  setRingLoading(false);
+}
+
+// Sacudida estilo macOS en la clave inválida. Bajo movimiento reducido no
+// hay sacudida en absoluto (.input-error en vez de .shake): solo el borde
+// rojo, sin la animación de transform.
+function shakeInput() {
+  if (!licenseKeyInput) return;
+  licenseKeyInput.classList.remove("shake", "input-error");
+  if (!motionOn()) {
+    licenseKeyInput.classList.add("input-error");
+    setTimeout(() => licenseKeyInput.classList.remove("input-error"), 320);
+    return;
+  }
+  void licenseKeyInput.offsetWidth;
+  licenseKeyInput.classList.add("shake");
+  setTimeout(() => licenseKeyInput.classList.remove("shake"), 320);
+}
+
+// ---------- Instante "pagado": la secuencia focal, de un solo uso ----------
+function revertRingToIdle() {
+  if (ring) ring.classList.remove("success");
+  if (ringSvgBar) {
+    ringSvgBar.style.stroke = "";
+    ringSvgBar.style.opacity = "";
+    ringSvgBar.style.strokeDashoffset = "";
+  }
+  if (ringCometArc) {
+    ringCometArc.style.opacity = "";
+    ringCometArc.style.animation = "";
+  }
+  if (ringGlyph) ringGlyph.style.opacity = "";
+  [glyphCheck, glyphInfinity].forEach((g) => {
+    if (!g) return;
+    g.style.opacity = "";
+    g.style.strokeDashoffset = "";
+  });
+}
+
+function spawnConfetti() {
+  if (!ringConfetti || !motionOn()) return;
+  const colors = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
+  const count = 12;
+  for (let i = 0; i < count; i++) {
+    const bit = document.createElement("span");
+    bit.className = "bit";
+    const color = colors[i % colors.length];
+    bit.style.background = color;
+    bit.style.boxShadow = `0 0 5px ${color}`;
+    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
+    const dist = 30 + Math.random() * 18;
+    const dx = Math.cos(angle) * dist - 2;
+    const dy = Math.sin(angle) * dist - 2;
+    ringConfetti.appendChild(bit);
+    const anim = waapi(
+      bit,
+      [
+        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+        { transform: `translate(${dx}px, ${dy}px) scale(0.4)`, opacity: 0 }
+      ],
+      { duration: 550 + Math.random() * 150, easing: EASE_APPLE, fill: "forwards" }
+    );
+    const cleanup = () => bit.remove();
+    if (anim) {
+      trackAnimation(anim);
+      anim.finished.then(cleanup).catch(cleanup);
+    } else {
+      cleanup();
+    }
+  }
+}
+
+// Idempotente/interrumpible: resetMotion() al principio corta cualquier
+// secuencia anterior (doble activación en la misma ventana), y cada fase
+// solo toca estilos/clases propios — nunca deja un nodo de confeti vivo ni
+// una clase pegada, porque revertRingToIdle() al final limpia todo.
+function playPaidSequence() {
+  resetMotion();
+  const reduced = !motionOn();
+
+  setRingLoading(false);
+  if (ringCometArc) {
+    ringCometArc.style.opacity = "0";
+    ringCometArc.style.animation = "none";
+  }
+  if (ring) ring.classList.add("success");
+  if (ringSvgBar) {
+    ringSvgBar.style.stroke = "url(#brandGrad3)";
+    ringSvgBar.style.opacity = "1";
+    if (reduced) {
+      ringSvgBar.style.strokeDashoffset = "0";
+    } else {
+      ringSvgBar.style.strokeDashoffset = "192";
+      trackAnimation(
+        waapi(ringSvgBar, [{ strokeDashoffset: 192 }, { strokeDashoffset: 0 }], {
+          duration: 200,
+          easing: EASE_APPLE,
+          fill: "forwards"
+        })
+      );
+    }
+  }
+
+  scheduleMotion(() => {
+    if (ring && !reduced) {
+      trackAnimation(
+        waapi(ring, [{ transform: "scale(1)" }, { transform: "scale(1.06)" }, { transform: "scale(1)" }], {
+          duration: 260,
+          easing: EASE_SPRING
+        })
+      );
+    }
+    if (ringGlyph) ringGlyph.style.opacity = "1";
+    if (glyphCheck) {
+      glyphCheck.style.opacity = "1";
+      if (reduced) {
+        glyphCheck.style.strokeDashoffset = "0";
+      } else {
+        trackAnimation(
+          waapi(glyphCheck, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], {
+            duration: 250,
+            easing: EASE_APPLE,
+            fill: "forwards"
+          })
+        );
+      }
+    }
+  }, 150);
+
+  scheduleMotion(() => {
+    if (glyphCheck && glyphInfinity) {
+      glyphInfinity.style.opacity = "1";
+      if (reduced) {
+        glyphCheck.style.opacity = "0";
+        glyphInfinity.style.strokeDashoffset = "0";
+      } else {
+        trackAnimation(waapi(glyphCheck, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: EASE_APPLE, fill: "forwards" }));
+        trackAnimation(waapi(glyphInfinity, [{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: EASE_APPLE, fill: "forwards" }));
+        trackAnimation(
+          waapi(glyphInfinity, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], {
+            duration: 220,
+            easing: EASE_APPLE,
+            fill: "forwards"
+          })
+        );
+      }
+    }
+    spawnConfetti();
+  }, 400);
+
+  scheduleMotion(() => {
+    badgeTag.classList.add("shine");
+    setTimeout(() => badgeTag.classList.remove("shine"), 700);
+    playUnlockSheetExit();
+    startLabelLocked = false;
+    morphStartButtonLabel(ui("startBtn"));
+  }, 500);
+
+  scheduleMotion(() => {
+    if (borderSweep) {
+      borderSweep.classList.add("sweep");
+      setTimeout(() => borderSweep.classList.remove("sweep"), 950);
+    }
+  }, 700);
+
+  scheduleMotion(revertRingToIdle, 1650);
+}
+
 const badgeTag = document.getElementById("badgeTag");
 const unlockCard = document.getElementById("unlockCard");
 const donateCard = document.getElementById("donateCard");
 const buyBtn = document.getElementById("buyBtn");
-// El desplegable "¿ya pagaste?" es un <details> nativo: abre/cierra solo,
-// sin que este archivo necesite tocarlo.
+// El desplegable "¿ya pagaste?" ya no se abre/cierra solo nada más: en modo
+// "a la espera" (ver enterAwaitingMode) este archivo lo fuerza abierto.
+const activateDetails = document.getElementById("activateDetails");
+const activateSummary = document.getElementById("activateSummary");
 const licenseKeyInput = document.getElementById("licenseKeyInput");
 const activateBtn = document.getElementById("activateBtn");
 const activateMsg = document.getElementById("activateMsg");
+const startBtnLabel = document.getElementById("startBtnLabel");
+
+// ---------------------------------------------------------------------------
+// Elementos de la coreografía del anillo (cargando licencia / instante
+// pagado). Todas opcionales por si algún día se recorta el markup en un
+// test: motionOn() de abajo revisa que existan antes de animar.
+// ---------------------------------------------------------------------------
+const ringSvgBar = ring ? ring.querySelector(".bar") : null;
+const ringCometArc = ring ? ring.querySelector(".comet-arc") : null;
+const ringGlyph = ring ? ring.querySelector(".ring-glyph") : null;
+const glyphCheck = ring ? ring.querySelector(".glyph-check") : null;
+const glyphInfinity = ring ? ring.querySelector(".glyph-infinity") : null;
+const ringConfetti = document.getElementById("ringConfetti");
+const borderSweep = document.getElementById("borderSweep");
 
 // Licencia tal como la devolvió el merge local+sync, para poder revalidarla
 // y para saber qué guardar si cambia. El resto del estado de pago vive en
@@ -196,12 +774,18 @@ let paywallRemaining = (License && License.FREE_LIMIT) || 100;
 let paywallFreeLimit = (License && License.FREE_LIMIT) || 100;
 let paywallLimitReached = false;
 let activating = false;
+// Arranca igual que el markup (visible): el primer renderBadge() de más
+// abajo no debe animar un montaje que ya está pintado.
+unlockCardShown = !unlockCard.hidden;
 // Se combina con el bloqueo de pago: ninguno de los dos puede habilitar
 // Iniciar si el otro lo tiene apagado.
 let startBtnDisabledByRun = false;
 
+let lastLimitEmphasized = false;
+
 function applyStartLock() {
   startBtn.disabled = startBtnDisabledByRun || (paywallLimitReached && !paywallUnlocked);
+  updateStartButtonLabel();
 }
 
 function renderBuyButtonAvailability() {
@@ -227,15 +811,21 @@ function renderBadge() {
   badgeTag.classList.toggle("pro", paywallUnlocked);
   badgeTag.textContent = paywallUnlocked ? ui("tagPro") : ui("badgeFree").replace("{n}", paywallRemaining);
 
-  if (paywallUnlocked) {
-    unlockCard.hidden = true;
-    unlockCard.classList.remove("highlight");
-    donateCard.hidden = false;
-  } else {
-    unlockCard.hidden = false;
-    donateCard.hidden = true;
+  // syncUnlockCardVisibility solo anima un montaje/desmontaje real (p.ej.
+  // una licencia revocada por revalidación hace reaparecer la tarjeta de
+  // desbloqueo); llamarla con el mismo valor que ya tiene no repite nada,
+  // así que es seguro invocarla en cada sondeo de 800ms.
+  syncUnlockCardVisibility(!paywallUnlocked);
+  if (!paywallUnlocked) {
     unlockCard.classList.toggle("highlight", paywallLimitReached);
   }
+
+  // El "punch" + atenuado de hermanos solo juega la primera vez que se
+  // llega al tope, no en cada sondeo que repita limitReached:true.
+  const limitNow = paywallLimitReached && !paywallUnlocked;
+  if (limitNow && !lastLimitEmphasized) pulseLimitReachedCard();
+  lastLimitEmphasized = limitNow;
+
   applyStartLock();
 }
 
@@ -312,6 +902,12 @@ async function initPaywall() {
     limitReached: paywallLimitReached || License.isLimitReached(lifetime, license)
   });
 
+  paywallStateSettled = true;
+
+  // Si se volvió del checkout hace menos de 24h y todavía no es PRO, la
+  // tarjeta arranca ya en modo "a la espera" (ver enterAwaitingMode).
+  checkAwaitingPayment();
+
   // La revalidación corre en segundo plano y nunca bloquea la UI: si el
   // servidor no responde, needsRevalidation vuelve a dar true en la próxima
   // apertura y se reintenta ahí.
@@ -338,9 +934,9 @@ async function handleActivate() {
   if (!License || activating) return;
 
   const key = licenseKeyInput.value;
-  activateMsg.textContent = "";
   activateMsg.classList.remove("error", "ok");
   setActivateLoading(true);
+  startActivationLoader();
 
   let result;
   try {
@@ -348,6 +944,8 @@ async function handleActivate() {
   } catch (e) {
     result = { ok: false, error: "network" };
   }
+
+  stopActivationLoader();
 
   if (result.ok) {
     cachedLicenseForRevalidation = result.license;
@@ -357,12 +955,18 @@ async function handleActivate() {
     licenseKeyInput.value = "";
     activateMsg.textContent = ui("activateSuccess");
     activateMsg.classList.add("ok");
+    clearAwaitingPayment();
     setPaywallState({ unlocked: true, limitReached: false });
+    playPaidSequence();
+    // El foco sigue al botón que vuelve a estar disponible, no se queda en
+    // un input que ya hizo su trabajo.
+    startBtn.focus({ preventScroll: true });
     // content.js la recoge sola: chrome.storage.onChanged en una corrida
     // activa, o el próximo START si está detenido.
   } else {
     activateMsg.textContent = errorMessageFor(result.error);
     activateMsg.classList.add("error");
+    shakeInput();
   }
 
   setActivateLoading(false);
@@ -373,11 +977,7 @@ setActivateLoading(false);
 renderBadge();
 initPaywall();
 
-buyBtn.addEventListener("click", () => {
-  const url = License && License.CHECKOUT_URL;
-  if (!url) return;
-  chrome.tabs.create({ url });
-});
+buyBtn.addEventListener("click", openCheckout);
 
 activateBtn.addEventListener("click", handleActivate);
 
@@ -388,6 +988,11 @@ licenseKeyInput.addEventListener("keydown", (e) => {
   e.preventDefault();
   handleActivate();
 });
+
+// La respiración del modo "a la espera" se apaga en cuanto hay interacción
+// real con el input, no solo al activar.
+licenseKeyInput.addEventListener("focus", stopAwaitingBreath);
+licenseKeyInput.addEventListener("input", stopAwaitingBreath);
 
 let selectedCurrency = "ars";
 
@@ -746,6 +1351,15 @@ function showThanks() {
 }
 
 startBtn.addEventListener("click", async () => {
+  // Botón morfeado a "Desbloquear — $2.99": en vez de arrancar una corrida
+  // que de todos modos content.js va a rechazar, abre el checkout y
+  // resalta la tarjeta que ya tiene la explicación completa.
+  if (startLabelLocked) {
+    pulseLimitReachedCard();
+    openCheckout();
+    return;
+  }
+
   const tab = await getTikTokTab();
   if (!tab) {
     hintText.textContent = ui("hintOpenProfile");

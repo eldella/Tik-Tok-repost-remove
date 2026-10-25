@@ -249,6 +249,16 @@
     border-color: var(--warn);
     box-shadow: 0 0 8px rgba(255,181,71,0.3) inset;
   }
+  /* Brillo de un solo paso cuando el badge pasa a PRO (ver playPaidSequence). */
+  @keyframes badge-shine {
+    0%   { background-position: 200% 0; }
+    100% { background-position: -40% 0; }
+  }
+  header .tag.shine {
+    background-image: linear-gradient(120deg, transparent 30%, rgba(255,255,255,0.75) 50%, transparent 70%);
+    background-size: 220% 100%;
+    animation: badge-shine 650ms var(--ease-apple) 1;
+  }
   .subtitle { font-size: 11px; color: var(--text-dim); margin: 4px 0 14px; }
 
   /* ---------- Anillo de progreso / contadores ---------- */
@@ -324,6 +334,74 @@
   @keyframes ring-burst {
     0%   { transform: scale(0.85); opacity: 0.9; border-color: var(--cyan); }
     100% { transform: scale(1.4);  opacity: 0;   border-color: var(--magenta); }
+  }
+
+  /* ---------- Anillo: activando licencia / instante pagado ----------
+     popup.js alterna las clases .loading/.success en #ring y anima las
+     entrañas del SVG con Web Animations API (prioridad por sobre esta
+     animación CSS de fondo, así nunca compiten por la misma propiedad). */
+  .ring .comet-arc {
+    stroke: url(#cometGrad);
+    stroke-linecap: round;
+    stroke-dashoffset: 0;
+    opacity: 0;
+    filter: drop-shadow(0 0 5px rgba(123,92,255,0.6));
+    transform-origin: center;
+  }
+  .ring.loading .bar { opacity: 0; }
+  .ring.loading .comet-arc {
+    opacity: 1;
+    animation: spin 0.85s linear infinite;
+  }
+
+  .ring-glyph {
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 40px; height: 40px;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ring-glyph .glyph-check,
+  .ring-glyph .glyph-infinity {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+
+  /* Confeti de un solo uso: cada <span> se crea, vuela y se borra — nunca
+     queda ninguno vivo entre corridas (ver playPaidSequence en popup.js). */
+  .ring-confetti {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .ring-confetti .bit {
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    opacity: 0;
+  }
+
+  /* Pastilla FLIP: la clave "viaja" del input al anillo al tocar Activar
+     (popup.js, flipKeyToRing). Vive en position:fixed sobre toda la popup,
+     por eso el z-index alto; se borra sola al llegar. */
+  .key-pill {
+    position: fixed;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px; height: 18px;
+    border-radius: 9px;
+    background: rgba(37,244,238,0.22);
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    pointer-events: none;
+    z-index: 90;
   }
 
   .ring-info { flex: 1; min-width: 0; }
@@ -454,6 +532,9 @@
     color: #fff;
   }
   #startBtn:hover:not(:disabled)::before { left: 125%; }
+  /* Envoltorio para el crossfade "Iniciar" ↔ "Desbloquear — $2.99"
+     (popup.js, Web Animations API: opacity + scale chicos). */
+  #startBtn .btn-label { display: inline-block; }
 
   #stopBtn {
     background: transparent;
@@ -749,6 +830,32 @@
   #licenseKeyInput::placeholder { color: var(--text-dim); opacity: 0.7; }
   #licenseKeyInput:hover { border-color: rgba(255,255,255,0.24); }
   #licenseKeyInput:disabled { opacity: 0.55; cursor: not-allowed; }
+  /* Clave inválida: sacudida estilo contraseña de macOS. La regla global de
+     prefers-reduced-motion de abajo apaga la animación sola; el borde rojo
+     (no animado) queda como única señal en ese caso. */
+  @keyframes key-shake {
+    0%, 100% { transform: translateX(0); }
+    15% { transform: translateX(-8px); }
+    30% { transform: translateX(7px); }
+    45% { transform: translateX(-5px); }
+    60% { transform: translateX(4px); }
+    75% { transform: translateX(-2px); }
+    90% { transform: translateX(1px); }
+  }
+  #licenseKeyInput.shake {
+    animation: key-shake 300ms ease-in-out 1;
+    border-color: var(--magenta);
+  }
+  /* Movimiento reducido: mismo borde rojo, sin la sacudida (popup.js elige
+     esta clase en vez de .shake cuando motionOn() da false). */
+  #licenseKeyInput.input-error { border-color: var(--magenta); }
+  /* Modo "¿ya pagaste?": respiración lenta en el título, se apaga sola al
+     enfocar o escribir en el input (ver stopAwaitingBreath en popup.js). */
+  @keyframes awaiting-breathe {
+    0%, 100% { opacity: 0.55; }
+    50%      { opacity: 1; }
+  }
+  .unlock-activate summary.breathing { animation: awaiting-breathe 2.4s ease-in-out infinite; }
 
   #activateBtn {
     flex-shrink: 0;
@@ -803,6 +910,35 @@
     margin-top: 11px; text-align: center;
     font-size: 9.5px; color: var(--text-dim);
     position: relative;
+  }
+
+  /* Barrido de luz único alrededor del borde del popup, al cerrar la
+     secuencia "pagado" (0.7s de playPaidSequence). Marco de degradado vía
+     mask-composite, no un div sólido encima del contenido. */
+  #borderSweep {
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: conic-gradient(from 0deg,
+      transparent 0%,
+      rgba(37,244,238,0.95) 6%,
+      rgba(123,92,255,0.95) 12%,
+      rgba(254,44,85,0.95) 18%,
+      transparent 26%,
+      transparent 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+  #borderSweep.sweep { animation: border-sweep-rotate 900ms var(--ease-apple) 1; }
+  @keyframes border-sweep-rotate {
+    0%   { opacity: 0; transform: rotate(-20deg); }
+    12%  { opacity: 1; }
+    88%  { opacity: 1; }
+    100% { opacity: 0; transform: rotate(340deg); }
   }
 
   /* ---------- Valoración en la Chrome Web Store ----------
@@ -978,6 +1114,9 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .wrap > * { opacity: 1; }
     .bg { display: none; }
+    /* Instante "pagado": sin confeti ni barrido de borde bajo movimiento
+       reducido, aunque popup.js ya evita crearlos — refuerzo en CSS. */
+    .ring-confetti, #borderSweep { display: none; }
 
     /* Movimiento reducido no es "sin respuesta": la hoja pierde el
        desplazamiento vestibular pero conserva un fundido corto, que es
@@ -1025,12 +1164,44 @@
             <stop offset="0%" stop-color="#25f4ee"/>
             <stop offset="100%" stop-color="#fe2c55"/>
           </linearGradient>
+          <!-- Cometa de la carga de activación: cian→violeta, más frío que
+               el degradado normal del anillo para leerse como "verificando",
+               no como progreso de limpieza. -->
+          <linearGradient id="cometGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#25f4ee"/>
+            <stop offset="100%" stop-color="#7b5cff"/>
+          </linearGradient>
+          <!-- Degradado de marca completo (cian→violeta→magenta): solo para
+               el instante "pagado" — el anillo normal usa neonGrad. -->
+          <linearGradient id="brandGrad3" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#25f4ee"/>
+            <stop offset="50%" stop-color="#7b5cff"/>
+            <stop offset="100%" stop-color="#fe2c55"/>
+          </linearGradient>
         </defs>
         <circle class="track" cx="39" cy="39" r="35" fill="none" stroke-width="5"/>
         <circle class="bar"   cx="39" cy="39" r="35" fill="none" stroke-width="5"/>
+        <!-- Arco cometa: orbita durante "verificando clave…"/"activando…".
+             Vive en el mismo SVG para compartir centro y radio con .bar. -->
+        <circle class="comet-arc" cx="39" cy="39" r="35" fill="none" stroke-width="5"
+                stroke-dasharray="55 164" aria-hidden="true"/>
+      </svg>
+      <!-- Check y ∞ del instante "pagado": decorativos, el cambio real lo
+           anuncia activateMsg (aria-live). Ocultos hasta que juega la
+           secuencia. -->
+      <svg class="ring-glyph" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+        <path class="glyph-check" pathLength="100" d="M9 21 L16 28 L31 11"
+              fill="none" stroke="url(#brandGrad3)" stroke-width="4"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <path class="glyph-infinity" pathLength="100"
+              d="M9 20c0-4.5 3.4-8 7.6-8 4.6 0 6.2 8 6.4 8 .2 0 1.8-8 6.4-8 4.2 0 7.6 3.5 7.6 8s-3.4 8-7.6 8c-4.6 0-6.2-8-6.4-8-.2 0-1.8 8-6.4 8-4.2 0-7.6-3.5-7.6-8z"
+              fill="none" stroke="url(#brandGrad3)" stroke-width="3.2" stroke-linecap="round"/>
       </svg>
       <div class="count" id="removedCount">0</div>
       <span class="burst"></span>
+      <!-- Confeti del instante "pagado": popup.js crea y borra los <span>
+           acá adentro, nunca quedan de una corrida a la siguiente. -->
+      <div class="ring-confetti" id="ringConfetti" aria-hidden="true"></div>
     </div>
     <div class="ring-info">
       <div class="status-line idle" id="statusLine">
@@ -1052,7 +1223,7 @@
   </div>
 
   <div class="buttons">
-    <button id="startBtn" data-i18n="startBtn">Iniciar limpieza</button>
+    <button id="startBtn"><span class="btn-label" id="startBtnLabel" data-i18n="startBtn">Iniciar limpieza</span></button>
     <button id="stopBtn" data-i18n="stopBtn">Detener</button>
   </div>
 
@@ -1064,7 +1235,7 @@
     <p class="unlock-desc" data-i18n="unlockDesc">$2.99, pago único. Eliminaciones ilimitadas para siempre.</p>
     <button id="buyBtn" type="button"><span data-i18n="buyBtn">Comprar ahora</span></button>
     <details class="unlock-activate" id="activateDetails">
-      <summary data-i18n="haveKey">¿Ya pagaste? Ingresá tu clave de licencia</summary>
+      <summary id="activateSummary" data-i18n="haveKey">¿Ya pagaste? Ingresá tu clave de licencia</summary>
       <div class="activate-row">
         <input
           type="text"
@@ -1103,6 +1274,9 @@
   </div>
 
   <footer data-i18n="footer">Usalo con tu propia cuenta · Turbo aumenta el riesgo de límite temporal de TikTok</footer>
+
+  <!-- Barrido de borde del instante "pagado" (ver #borderSweep arriba). -->
+  <div id="borderSweep" aria-hidden="true"></div>
 
 </div>
 

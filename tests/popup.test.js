@@ -97,7 +97,31 @@ function createFakeFetch(handlers) {
   };
 }
 
-function loadPopup({ local = {}, sync = {}, hasSync = true, tabs = [], sendMessageImpl = null, fetchImpl = null } = {}) {
+// matchMedia falso: solo reducedMotion importa a popup.js (prefers-reduced-
+// transparency no se ejercita en estos tests). jsdom no implementa
+// matchMedia en absoluto (motionOn()/transparencyOn() lo atrapan y caen a
+// "true" cuando falta), así que mockearlo es la única forma de ejercitar
+// la rama de movimiento reducido acá.
+function createFakeMatchMedia(reducedMotion) {
+  return (query) => ({
+    matches: reducedMotion && String(query).includes("prefers-reduced-motion"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {}
+  });
+}
+
+function loadPopup({
+  local = {},
+  sync = {},
+  hasSync = true,
+  tabs = [],
+  sendMessageImpl = null,
+  fetchImpl = null,
+  reducedMotion = false
+} = {}) {
   const html = fs.readFileSync(POPUP_HTML_PATH, "utf8");
   const dom = new JSDOM(html, {
     url: "chrome-extension://test-extension/popup.html",
@@ -133,6 +157,7 @@ function loadPopup({ local = {}, sync = {}, hasSync = true, tabs = [], sendMessa
     runtime: {}
   };
   if (fetchImpl) window.fetch = fetchImpl;
+  window.matchMedia = createFakeMatchMedia(reducedMotion);
 
   const context = dom.getInternalVMContext();
   vm.runInContext(fs.readFileSync(LICENSE_JS_PATH, "utf8"), context, { filename: LICENSE_JS_PATH });
@@ -224,7 +249,10 @@ test("activar con una clave que llegó a su límite de dispositivos muestra ese 
   el(p, "licenseKeyInput").value = "MY-KEY";
   el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
 
-  await waitFor(() => el(p, "activateMsg").textContent !== "");
+  // T3b: "Verificando clave…" aparece primero (ver startActivationLoader);
+  // se espera la clase .error, no un texto no-vacío cualquiera, para no
+  // pisar el resultado final con ese mensaje intermedio.
+  await waitFor(() => el(p, "activateMsg").classList.contains("error"));
   assert.match(el(p, "activateMsg").textContent, /límite de dispositivos/);
   assert.equal(el(p, "unlockCard").hidden, false);
   assert.equal(p.localData.license, undefined);
@@ -240,7 +268,7 @@ test("un error de red al activar muestra el mensaje de red y no esconde la tarje
   el(p, "licenseKeyInput").value = "MY-KEY";
   el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
 
-  await waitFor(() => el(p, "activateMsg").textContent !== "");
+  await waitFor(() => el(p, "activateMsg").classList.contains("error"));
   assert.match(el(p, "activateMsg").textContent, /servidor de licencias/);
   assert.equal(el(p, "unlockCard").hidden, false);
 });
@@ -298,4 +326,137 @@ test("sin chrome.storage.sync (sin cuenta de Chrome) la popup no se cae y usa so
   t.after(() => p.close());
 
   await waitFor(() => el(p, "badgeTag").textContent === "95 gratis");
+});
+
+// ---------------------------------------------------------------------------
+// T3b: coreografía del desbloqueo (hoja del tope, carga de activación,
+// secuencia de "pagado", modo "a la espera" tras el checkout, movimiento
+// reducido). Ver playPaidSequence/startActivationLoader/enterAwaitingMode
+// en popup.js.
+// ---------------------------------------------------------------------------
+
+test("activar con éxito guarda en local y sync, termina en PRO con Iniciar habilitado y sin nada de la celebración colgado", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ fetchImpl });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "badgeTag").textContent === "100 gratis");
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => p.localData.license && p.localData.license.status === "active");
+  assert.equal(p.syncData.license && p.syncData.license.status, "active");
+  await waitFor(() => el(p, "badgeTag").textContent === "PRO");
+  await waitFor(() => el(p, "startBtn").disabled === false);
+  assert.equal(el(p, "unlockCard").hidden, true);
+  assert.equal(el(p, "donateCard").hidden, false);
+
+  // playPaidSequence corre fases hasta ~1.65s después de activar (ver
+  // popup.js): pasado ese tiempo no debe quedar ninguna clase ni nodo de
+  // la celebración vivo (idempotencia/limpieza, no solo el resultado).
+  await waitFor(
+    () =>
+      !el(p, "ring").classList.contains("success") &&
+      !el(p, "badgeTag").classList.contains("shine") &&
+      !el(p, "borderSweep").classList.contains("sweep") &&
+      el(p, "ringConfetti").children.length === 0,
+    { timeoutMs: 4000 }
+  );
+});
+
+test("un error de activación sacude el input (.shake) y no deja .input-error", async (t) => {
+  const fetchImpl = createFakeFetch({ activate: { activated: false, error: "invalid" } });
+  const p = loadPopup({ fetchImpl });
+  t.after(() => p.close());
+
+  el(p, "licenseKeyInput").value = "BAD-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "licenseKeyInput").classList.contains("shake"));
+  assert.equal(el(p, "licenseKeyInput").classList.contains("input-error"), false);
+  await waitFor(() => el(p, "licenseKeyInput").classList.contains("shake") === false);
+});
+
+test("con prefers-reduced-motion un error de activación marca .input-error y nunca .shake", async (t) => {
+  const fetchImpl = createFakeFetch({ activate: { activated: false, error: "invalid" } });
+  const p = loadPopup({ fetchImpl, reducedMotion: true });
+  t.after(() => p.close());
+
+  el(p, "licenseKeyInput").value = "BAD-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "licenseKeyInput").classList.contains("input-error"));
+  assert.equal(el(p, "licenseKeyInput").classList.contains("shake"), false);
+});
+
+test('checkoutOpenedAt reciente abre el modo "a la espera": divulgación abierta, clave enfocada, título de espera', async (t) => {
+  const p = loadPopup({ local: { checkoutOpenedAt: Date.now() - 60 * 1000 } });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "activateDetails").open === true);
+  assert.equal(p.document.activeElement, el(p, "licenseKeyInput"));
+  assert.equal(el(p, "activateSummary").textContent, "¿Ya pagaste? Pegá tu clave");
+});
+
+test('checkoutOpenedAt vencido (más de 24h) no activa el modo "a la espera"', async (t) => {
+  const stale = Date.now() - (24 * 60 * 60 * 1000 + 60 * 1000);
+  const p = loadPopup({ local: { checkoutOpenedAt: stale } });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "badgeTag").textContent === "100 gratis");
+  assert.equal(el(p, "activateDetails").open, false);
+});
+
+test('checkoutOpenedAt reciente pero ya PRO no activa el modo "a la espera"', async (t) => {
+  const p = loadPopup({
+    local: {
+      checkoutOpenedAt: Date.now() - 1000,
+      license: { key: "ABC", status: "active", instanceId: "i1", validatedAt: Date.now() }
+    }
+  });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "badgeTag").textContent === "PRO");
+  assert.equal(el(p, "activateDetails").open, false);
+});
+
+test("activar con éxito borra checkoutOpenedAt", async (t) => {
+  const fetchImpl = createFakeFetch({
+    activate: { activated: true, meta: {}, instance: { id: "inst-1" } }
+  });
+  const p = loadPopup({ local: { checkoutOpenedAt: Date.now() - 1000 }, fetchImpl });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "activateDetails").open === true);
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => p.localData.license && p.localData.license.status === "active");
+  assert.equal(p.localData.checkoutOpenedAt, undefined);
+});
+
+test("activateMsg (aria-live) refleja \"Verificando clave…\" mientras la activación está en vuelo", async (t) => {
+  let resolveActivate;
+  const fetchImpl = async (url) => {
+    if (!String(url).includes("/activate")) throw new Error("sin handler para este caso");
+    return new Promise((resolve) => {
+      resolveActivate = () =>
+        resolve({ ok: true, status: 200, json: async () => ({ activated: true, meta: {}, instance: { id: "i1" } }) });
+    });
+  };
+  const p = loadPopup({ fetchImpl });
+  t.after(() => p.close());
+
+  assert.equal(el(p, "activateMsg").getAttribute("aria-live"), "polite");
+
+  el(p, "licenseKeyInput").value = "MY-KEY";
+  el(p, "activateBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+
+  await waitFor(() => el(p, "activateMsg").textContent === "Verificando clave…");
+  resolveActivate();
+  await waitFor(() => p.localData.license && p.localData.license.status === "active");
 });
