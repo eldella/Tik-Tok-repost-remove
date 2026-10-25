@@ -4,6 +4,27 @@ Newest entry first. One entry per session that makes a decision or ships work; r
 docs don't need their own entry. `docs/project/CHAT_LOG.raw.md` is an automatic, gitignored raw prompt log
 (every prompt timestamped, no summarization) — this file is the curated, human-readable counterpart.
 
+## 2026-10-25 (evening) — Purchase UI fixes, DolarApp removed, Apple Pay–style confirmation
+
+**Asked:** Remove the DolarApp donation option; the purchase UI "looks weird, buggy"; the paid animation
+is broken. Owner then chose a different paid moment: Apple-style blur where the background turns grey
+and a check draws itself. Owner will resume when the Lemon Squeezy payment gateway is ready.
+
+**Decisions:**
+- DolarApp removed everywhere (popup, README, OVERVIEW). PayPal + Ko-fi stay for PRO users.
+- Paid moment = blurred grey backdrop + centered circle + self-drawing check + "¡Listo! Ya sos PRO",
+  replacing the ring/∞/particles sequence.
+- Locked Start button is the purchase CTA (enabled, full contrast). Badge at limit: "Límite alcanzado".
+- Verify motion with a real-time CDP probe, not virtual-time screenshots (they froze animations and
+  showed false bugs).
+
+**Done:** see `ERRORS.md` (purchase UI + paid animation row). Added `dev/cdp-probe.mjs`. 141/141 tests.
+
+**Commits:** `a0dd602`, `02455c8`, `31e54e5`, `d8af0b9`, `c96e4f4`, plus this session-close commit.
+
+**Next:** Owner sends Lemon Squeezy checkout URL / store_id / product_id and a contact email; then
+manual LS test-mode run, push + chained PRs, Chrome Web Store submission.
+
 ## 2026-10-25 (later) — v1.3.0 paid unlock implemented
 
 **Asked:** Implement the approved plan; owner set up Lemon Squeezy (store "Repost Remover", identity
