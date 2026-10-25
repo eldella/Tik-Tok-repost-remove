@@ -576,8 +576,8 @@
     gap: 8px;
     justify-content: center;
   }
-  /* Botón Ko-fi: mismo lenguaje visual que PayPal/DolarApp, en su
-     celeste de marca. Nace de la misma base que #donateBtn. */
+  /* Botón Ko-fi: mismo lenguaje visual que PayPal, en su celeste de marca.
+     Nace de la misma base que #donateBtn. */
   #kofiBtn {
     background: linear-gradient(120deg, #29abe0, #0f7fb3);
     color: #fff;
@@ -616,77 +616,6 @@
     box-shadow: 0 3px 14px rgba(254,44,85,0.3);
     transition: transform 0.35s var(--spring), box-shadow 0.3s;
   }
-  /* DolarApp tiene una cuenta distinta por moneda (ARS/USD/EUR), así
-     que el chip fijo pasó a ser: un selector chico de moneda (segmented
-     control con indicador que se desliza, sin depender de emoji de
-     bandera — en Windows esos emoji caen a texto plano "AR"/"US") +
-     un chip verde con los datos de la moneda elegida. Solo lectura,
-     sin botón de copia. Separado del resto de la tarjeta de donación
-     con su propio margen para que respire. */
-  .dolarapp {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    margin-top: 12px;
-  }
-  .dolarapp-tabs {
-    position: relative;
-    display: flex;
-    background: var(--bg-card);
-    border: 1px solid rgba(255,255,255,0.10);
-    border-radius: 20px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .dolarapp-tabs-slider {
-    position: absolute;
-    top: 2px; bottom: 2px; left: 2px;
-    width: 44px;
-    border-radius: 16px;
-    background: rgba(0,224,127,0.16);
-    box-shadow: 0 0 8px rgba(0,224,127,0.25);
-    transition: transform 0.45s var(--ease-apple), width 0.45s var(--ease-apple);
-    pointer-events: none;
-    z-index: 0;
-  }
-  .dolarapp-tabs button {
-    position: relative;
-    z-index: 1;
-    border: none;
-    background: transparent;
-    color: var(--text-dim);
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-    padding: 3px 8px;
-    border-radius: 16px;
-    cursor: pointer;
-    font-family: inherit;
-    transition: color 0.3s var(--ease-apple);
-  }
-  .dolarapp-tabs button:hover:not(.active) { color: var(--text); }
-  .dolarapp-tabs button.active { color: #00e07f; }
-  #dolarappChip {
-    display: inline-flex;
-    align-items: center;
-    background: linear-gradient(120deg, #00e07f, #00a94f);
-    color: #04140b;
-    font-size: 10.5px; font-weight: 700;
-    line-height: 1.6;
-    border-radius: 9px;
-    padding: 8px 14px;
-    box-shadow: 0 3px 14px rgba(0,224,127,0.3);
-    cursor: default;
-    user-select: text;   /* se puede seleccionar a mano, pero no hay botón de copia */
-    text-align: left;
-    opacity: 1;
-    transform: translateY(0);
-    transition: opacity 0.22s var(--ease-apple), transform 0.22s var(--ease-apple);
-  }
-  #dolarappChip.swap { opacity: 0; transform: translateY(3px); }
-  #dolarappChip .fields b { font-weight: 800; }
-
   /* 💛 Toast de agradecimiento al iniciar la limpieza */
   #thanksToast {
     position: fixed;
@@ -1095,8 +1024,7 @@
 
   /* ---------- Superficies del navegador ----------
      El anillo de foco y la selección de texto vienen con el default del
-     navegador, que no pertenece a ninguna paleta. La selección importa
-     de verdad acá: el chip de DolarApp se copia a mano. */
+     navegador, que no pertenece a ninguna paleta. */
   :focus-visible {
     outline: 2px solid var(--cyan);
     outline-offset: 2px;
@@ -1259,17 +1187,6 @@
       <button id="donateBtn"><span class="heart">💛</span> <span data-i18n="donateBtn">Donar por PayPal</span></button>
       <!-- ☕ Ko-fi: el link lo abre popup.js → KOFI_URL -->
       <button id="kofiBtn"><span class="cup">☕</span> <span data-i18n="kofiBtn">Ko-fi</span></button>
-    </div>
-    <!-- 💰 DolarApp: una cuenta por moneda, el texto lo arma popup.js
-         → DOLARAPP_ACCOUNTS. Solo visible, no copiable con botón. -->
-    <div class="dolarapp" title="DolarApp · elegí tu moneda">
-      <div class="dolarapp-tabs" id="dolarappTabs">
-        <span class="dolarapp-tabs-slider" id="dolarappSlider"></span>
-        <button data-currency="ars" class="active">ARS</button>
-        <button data-currency="usd">USD</button>
-        <button data-currency="eur">EUR</button>
-      </div>
-      <div id="dolarappChip"></div>
     </div>
   </div>
 

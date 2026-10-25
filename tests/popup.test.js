@@ -289,6 +289,17 @@ test("START devolviendo limitReached resalta la tarjeta de desbloqueo y apaga In
   assert.equal(el(p, "startBtn").disabled, true);
 });
 
+test("la tarjeta de donación ya no incluye el selector de DolarApp", async (t) => {
+  const p = loadPopup({
+    local: { license: { key: "ABC", status: "active", instanceId: "i1", validatedAt: Date.now() } }
+  });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "badgeTag").textContent === "PRO");
+  assert.equal(p.document.getElementById("dolarappTabs"), null);
+  assert.equal(p.document.querySelector(".dolarapp"), null);
+});
+
 test("una licencia vencida que la revalidación revoca se escribe revocada en local y sync, y el badge vuelve a gratis-restantes", async (t) => {
   const staleLicense = {
     key: "OLD-KEY",

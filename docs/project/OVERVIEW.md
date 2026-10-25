@@ -42,7 +42,7 @@ The content script owns all TikTok DOM interaction. Key parts:
 ### `popup.js` (~496 lines)
 
 - `UI` table drives popup i18n (en/es).
-- Donation links: PayPal, Ko-fi, DolarApp (multi-currency).
+- Donation links: PayPal, Ko-fi.
 - Polls the content script's `STATUS` every 800 ms while a run is active.
 - `sendToContent()` (~L287–301) — messages the active tab's content script, with an `executeScript`
   re-injection fallback if the content script isn't loaded yet.

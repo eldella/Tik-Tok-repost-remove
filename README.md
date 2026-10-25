@@ -111,7 +111,7 @@ Key configuration points (all commented in code):
 | Timeouts / rescue passes | `CONFIG` in `content.js` |
 | TikTok DOM selectors | `SELECTORS` in `content.js` |
 | Free-limit / checkout constants | `FREE_LIMIT`, `CHECKOUT_URL`, `LS_STORE_ID`, `LS_PRODUCT_ID` in `license.js` |
-| Donation links | `DONATION_URL` / `DOLARAPP_ALIAS` in `popup.js` |
+| Donation links | `DONATION_URL` / `KOFI_URL` in `popup.js` |
 | UI translations | `UI` in `popup.js`, `I18N` in `content.js` |
 | Chrome Web Store name and description | `_locales/en` and `_locales/es` (`messages.json`) |
 
@@ -234,7 +234,7 @@ Beyond the one-time unlock, if this tool saved you hours of clicking, you can al
 Más allá del desbloqueo único, si esta herramienta te ahorró horas de clicks, también podés apoyar su desarrollo directamente:
 
 - 💛 **PayPal:** [paypal.com/paypalme/aledellabianca](https://www.paypal.com/paypalme/aledellabianca)
-- 💵 **DolarApp** (USD/EUR from any country): alias `eldella123.dolarapp`
+- ☕ **Ko-fi:** [ko-fi.com/eldella](https://ko-fi.com/eldella)
 
 ## 📄 License
 

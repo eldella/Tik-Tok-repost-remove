@@ -8,21 +8,6 @@ const REVIEW_URL =
 const RATE_MIN_REMOVED = 5;
 const RATE_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 
-// DolarApp no usa el mismo alias para USD/EUR que para ARS, por eso el
-// popup deja elegir moneda. Sin emoji de bandera: en Windows los
-// regional-indicator caen a texto plano ("AR", "US") en vez de mostrar
-// la bandera, y el segmented control de arriba ya deja clara la moneda.
-const DOLARAPP_ACCOUNTS = {
-  ars: { fields: [["dolarappAlias", "eldella123.dolarapp"]] },
-  usd: {
-    fields: [
-      ["dolarappRouting", "101019644"],
-      ["dolarappAccount", "214709039349"]
-    ]
-  },
-  eur: { fields: [["dolarappIban", "LU15 4080 0000 4791 0971"]] }
-};
-
 // appTitle es la marca y va igual en los dos idiomas. El nombre largo y
 // traducido de la Chrome Web Store vive en _locales/*/messages.json (appName).
 const UI = {
@@ -49,13 +34,9 @@ const UI = {
     stopBtn: "Detener",
     // Ya es PRO: el agradecimiento es por haber pagado, no una promesa de
     // "siempre gratis" (eso ya no es cierto para quien ve esta tarjeta).
-    donateText: "Gracias por sumarte a PRO 💛 Tu apoyo ayuda a mantener la extensión viva.<br>Si querés ayudar un poco más, invitame un cafecito ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp acepta USD y EUR desde cualquier país 🌎</span>",
+    donateText: "Gracias por sumarte a PRO 💛 Tu apoyo ayuda a mantener la extensión viva.<br>Si querés ayudar un poco más, invitame un cafecito ☕",
     donateBtn: "Donar por PayPal",
     kofiBtn: "Ko-fi",
-    dolarappAlias: "Alias",
-    dolarappRouting: "ABA/Routing",
-    dolarappAccount: "Cuenta",
-    dolarappIban: "IBAN",
     thanksMsg: "¡Gracias por usar nuestra extensión! 💛 Si querés ayudarnos a mantenerla gratis, abajo podés donarnos 👇",
     rateTitle: "¿Te sirvió la extensión?",
     rateBody: "Acabás de limpiar <b>{n}</b> reposts. Una valoración en la Chrome Web Store ayuda a que otros la encuentren.",
@@ -116,13 +97,9 @@ const UI = {
     stopBtn: "Stop",
     // Already PRO: this thanks the purchase, not a "free forever" claim
     // (that's no longer true for whoever sees this card).
-    donateText: "Thanks for going PRO 💛 Your support helps keep the extension alive.<br>If you'd like to help a bit more, buy me a coffee ☕<br><span style=\"font-size:9.5px;opacity:0.75\">DolarApp accepts USD and EUR from any country 🌎</span>",
+    donateText: "Thanks for going PRO 💛 Your support helps keep the extension alive.<br>If you'd like to help a bit more, buy me a coffee ☕",
     donateBtn: "Donate via PayPal",
     kofiBtn: "Ko-fi",
-    dolarappAlias: "Alias",
-    dolarappRouting: "ABA/Routing",
-    dolarappAccount: "Account",
-    dolarappIban: "IBAN",
     thanksMsg: "Thanks for using our extension! 💛 If you'd like to help us keep it free, you can donate below 👇",
     rateTitle: "Did the extension help?",
     rateBody: "You just cleaned <b>{n}</b> reposts. A review on the Chrome Web Store helps other people find it.",
@@ -177,9 +154,6 @@ const statusLine = document.getElementById("statusLine");
 const speedGroup = document.getElementById("speedGroup");
 const langGroup = document.getElementById("langGroup");
 const appTitle = document.getElementById("appTitle");
-const dolarappTabs = document.getElementById("dolarappTabs");
-const dolarappSlider = document.getElementById("dolarappSlider");
-const dolarappChip = document.getElementById("dolarappChip");
 
 // ---------------------------------------------------------------------------
 // Paywall: licencia, badge de gratis-restantes, tarjeta de desbloqueo.
@@ -994,43 +968,6 @@ licenseKeyInput.addEventListener("keydown", (e) => {
 licenseKeyInput.addEventListener("focus", stopAwaitingBreath);
 licenseKeyInput.addEventListener("input", stopAwaitingBreath);
 
-let selectedCurrency = "ars";
-
-function positionDolarappSlider(btn) {
-  if (!btn) return;
-  dolarappSlider.style.width = `${btn.offsetWidth}px`;
-  dolarappSlider.style.transform = `translateX(${btn.offsetLeft - 2}px)`;
-}
-
-// Crossfade corto al cambiar de moneda en vez de reemplazar el contenido
-// de golpe, para evitar el salto brusco del chip.
-function renderDolarapp() {
-  const swap = () => {
-    const acc = DOLARAPP_ACCOUNTS[selectedCurrency];
-    const fieldsHtml = acc.fields
-      .map(([labelKey, value]) => `<div>${ui(labelKey)}: <b>${value}</b></div>`)
-      .join("");
-    dolarappChip.innerHTML = `<span class="fields">${fieldsHtml}</span>`;
-    dolarappChip.classList.remove("swap");
-  };
-  if (!dolarappChip.innerHTML.trim()) {
-    swap();
-  } else {
-    dolarappChip.classList.add("swap");
-    setTimeout(swap, 180);
-  }
-}
-
-dolarappTabs.addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-currency]");
-  if (!btn) return;
-  selectedCurrency = btn.dataset.currency;
-  dolarappTabs.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
-  positionDolarappSlider(btn);
-  renderDolarapp();
-});
-positionDolarappSlider(dolarappTabs.querySelector(".active"));
-
 const ratePrompt = document.getElementById("ratePrompt");
 const rateBody = document.getElementById("rateBody");
 const rateNowBtn = document.getElementById("rateNowBtn");
@@ -1132,7 +1069,6 @@ function applyLanguage(lang) {
   appTitle.textContent = ui("appTitle");
   donateText.innerHTML = ui("donateText");
   if (ratePromptShown) renderRateBody(rateRemoved);
-  renderDolarapp();
   // Texto del badge/tarjeta de desbloqueo (fuera del barrido data-i18n
   // porque son dinámicos: badgeTag interpola {n}, activateBtn depende de
   // si está "activando…", y el título del botón de compra depende de si
