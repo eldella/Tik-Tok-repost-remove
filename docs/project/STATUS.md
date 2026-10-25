@@ -2,46 +2,50 @@
 
 ## Current stage
 
-v1.2.0 is released on `main`. v1.3.0 (paid unlock) is approved as a plan; implementation is starting on
-branch `feat/paid-unlock`.
+v1.2.0 is released on `main`. **v1.3.0 (paid unlock) is implemented and tested** on branch
+`feat/paid-unlock` (134/134 tests, store zip builds with `npm run pack`). Not pushed, not released:
+blocked on the owner's Lemon Squeezy IDs and a manual load-unpacked test.
 
 ## Active branch
 
-`feat/paid-unlock`, branched from `fix/report-grid-items-without-tag` @ `812dab2` (fix(content): report grid
-reposts that show no reposted tag instead of claiming none). `fix/report-grid-items-without-tag` is **not yet
-merged to `main`**.
+`feat/paid-unlock`, branched from `fix/report-grid-items-without-tag` @ `812dab2`, which is **not yet
+merged to `main`**. Nothing pushed.
 
 ## Done
 
 - v1.2.0 shipped: verified single-click removal, honest run accounting, Compartidos tab/grid detection,
   grid-reposts-without-tag reporting, jsdom test harness (`npm test`).
-- Paid-unlock plan approved: Lemon Squeezy license keys, $2.99 one-time lifetime unlock, 100 free lifetime
-  removals as the trial limit.
-- Project-memory scaffolding: `docs/project/OVERVIEW.md`, `STATUS.md`, `ERRORS.md`, `CHAT_LOG.md`, root
-  `CLAUDE.md`, and `.claude/settings.json` session-start / prompt-logging hooks.
+- Project-memory scaffolding: `docs/project/*`, root `CLAUDE.md`, `.claude/settings.json` hooks.
+- v1.3.0 paid unlock (feature doc `odd/tasks/paid-unlock.md`, local-only):
+  - T1 `license.js`: Lemon Squeezy License API activate/validate, never throws, 429/5xx transient.
+  - T2 lifetime counter + free-limit gate in `content.js` (100 free, never resets per run/reload).
+  - T2b counter + license mirrored to `chrome.storage.sync` (max-merge); revoke only on `disabled`.
+  - T3 popup paywall: "N gratis"/PRO badge, unlock card, license activation, weekly revalidation.
+  - T3b Apple-style motion: limit emphasis, awaiting-payment mode, activation loader, paid sequence,
+    reduced-motion/transparency paths; `dev/popup-preview.html` state preview.
+  - T4 README pricing/activation, `PRIVACY.md`, locales, version 1.3.0, `npm run pack`.
 
 ## In progress
 
-- Nothing yet implemented for v1.3.0 beyond the project-memory docs above.
+- Nothing running.
 
 ## Next
 
-- **Owner action (blocking):** create the Lemon Squeezy store/product and provide the checkout URL,
-  `store_id`, and `product_id`.
-- License module: call the Lemon Squeezy License API (`activate` on first unlock, `validate` on later checks),
-  persist the license state locally.
-- Lifetime counter + free-limit gate in `content.js`: track total lifetime removals (not per-run), block
-  further removals once the free limit is hit unless unlocked.
-- Popup paywall: show remaining free removals, unlock CTA, and unlocked state.
-- Docs/privacy update: disclose the license check network call (Lemon Squeezy) in the privacy section.
-- Store packaging: confirm the v1.3.0 zip still matches the "extension files only" rule in
-  `docs/project/OVERVIEW.md`.
+1. **Owner (blocking):** finish Lemon Squeezy identity verification; create product "Lifetime unlock"
+   $2.99 one-time, license keys on, activation limit **10**, no expiry; send checkout URL, `store_id`,
+   `product_id` → fill `LS_STORE_ID`, `LS_PRODUCT_ID`, `CHECKOUT_URL` in `license.js`.
+2. Fill `TODO: contact email` in `PRIVACY.md`.
+3. Manual test: load unpacked, run to the limit (temporarily lower `FREE_LIMIT`), buy in LS test mode,
+   paste key, confirm PRO + removal continues + reload keeps PRO.
+4. Push + chained PRs to `main` (strategy `stacked-to-main`, slices S0–S4 in the feature doc) — needs owner OK.
+5. Chrome Web Store submission with the v1.3.0 zip; Lemon Squeezy may require a site with pricing,
+   refund policy, and terms before going live (Chrome Web Store URL used meanwhile).
+6. v1.4: run an impeccable critique of the popup, then decide on a full redesign.
 
 ## Open decisions
 
-- Free limit assumed at **100** lifetime removals — not yet confirmed by the owner, revisit before release.
-- The existing donation card (PayPal/Ko-fi/DolarApp) is kept, but only shown to **PRO** (unlocked) users.
-- The trial counter is **local-only** (`chrome.storage.local`): reinstalling the extension resets it. Accepted
-  as a known limitation for v1.3.0, not a bug to fix now.
+- Limit-reached motion: implemented as an emphasis "punch" + sibling dim (card is always visible for
+  free users) instead of a sheet rise — owner to confirm.
+- Reinstall with Chrome sync off resets the free counter (no own backend) — accepted.
 
 Last updated: 2026-10-25

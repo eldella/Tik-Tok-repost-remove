@@ -4,6 +4,29 @@ Newest entry first. One entry per session that makes a decision or ships work; r
 docs don't need their own entry. `docs/project/CHAT_LOG.raw.md` is an automatic, gitignored raw prompt log
 (every prompt timestamped, no summarization) — this file is the curated, human-readable counterpart.
 
+## 2026-10-25 (later) — v1.3.0 paid unlock implemented
+
+**Asked:** Implement the approved plan; owner set up Lemon Squeezy (store "Repost Remover", identity
+verification pending). Owner required: used-videos counter never resets, reaching 100 means paying, PRO
+always active once paid. Owner asked for Apple-style animations for "loading" and "paid" moments using
+the design skills; asked whether to redesign the whole popup.
+
+**Decisions:**
+- Revoke PRO only when Lemon Squeezy reports the license `disabled` (refund/chargeback).
+- Mirror counter and license to `chrome.storage.sync` so reinstall restores them when Chrome sync is on.
+- Recommend Lemon Squeezy activation limit 10.
+- PR strategy: chained PRs stacked to `main`.
+- Ship v1.3.0 on the current design; full redesign deferred to v1.4 after a design critique.
+- No new animation library: CSS + Web Animations API (no bundler, MV3 forbids remote code).
+
+**Done:** T1–T4 + T2b + T3b (see `STATUS.md`). Parent reviews caught 3 bugs (see `ERRORS.md`).
+
+**Commits:** `0a27945`, `9f5acba`, `1fa5b41`, `4e2949f`, `f7f14e2`, `07d6bd7`, `15cce65`, `2aadd8d`,
+`99b57d0`, `aa70328`, `f0656dc`, `50c6176`, `8717b3c`.
+
+**Next:** Owner sends Lemon Squeezy checkout URL / store_id / product_id; manual test in LS test mode;
+push + chained PRs; Chrome Web Store submission.
+
 ## 2026-10-25 — Paid unlock plan + project-memory scaffolding
 
 **Asked:** User asked to make the extension paid: $2.99 per 100 videos removed. Clarified to a one-time
