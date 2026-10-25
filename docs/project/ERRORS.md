@@ -1,0 +1,22 @@
+# Error log
+
+## How to log
+
+When a bug is found during a session: add a new row (or entry) with date, symptom, cause, fix commit (or
+"pending" if not fixed yet), and status (`open` / `fixed` / `wontfix`). Keep entries short; link to the
+`odd/tasks/*.md` feature doc or commit for full detail instead of duplicating it here. Update status in
+place when a previously-open item gets fixed — do not delete the row.
+
+## Entries
+
+| Date | Symptom | Cause | Fix commit | Status |
+|------|---------|-------|------------|--------|
+| 2026-09-26 | Counter increments but reposts remain on the page; alternatively counter stays at 0 and every item ends in the rescue queue. | `content.js` never read the repost control's real DOM state before/after clicking. Early code counted every click as removed; later code required a confirm-looking button that this UI never shows, so one-click removals read as failures. Failure paths re-clicked the same toggle, which could re-add an already-removed repost. | `ac5d650` (root-cause fix: state-gated single click, count only after a verified not-reposted read), with supporting work in `9d8c69d`, `6ccf912`, `f4b1faf`, `079cdd9`, `969400c`, `e651619` | fixed |
+| 2026-09-27 | Extension could start on a profile that isn't the signed-in user's, or process the wrong grid. | Tab detection matched by text label only, which is unreliable; no data-e2e based check; no "own profile" guard. | `a9a1449` (detect the Compartidos tab via `data-e2e="repost-tab"` with `aria-selected` on the tab itself, use only the reposts grid) | fixed |
+| 2026-09-27 | A grid item with no repost tag visible was silently treated as "already gone", so a full grid could still show reposts while the end-of-run message claimed none were found. | `content.js` had no path to report a grid item whose Cinema row shows no repost tag at all (distinct from a verified removal) — it was folded into the "not reposted" case without being surfaced to the user. | `812dab2` | fixed |
+
+## Related feature docs
+
+- `odd/tasks/verified-repost-removal.md` — full incident analysis (36 raw findings → 21 consolidated → 11
+  confirmed) behind the counter-vs-reality bug fixed across `9d8c69d`..`069d91b`, including the live-DOM
+  recon that established the safety invariant in `docs/project/OVERVIEW.md`.

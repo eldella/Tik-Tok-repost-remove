@@ -4,3 +4,4 @@ graphify-out/
 *.zip
 reddit_post.txt
 node_modules/
+docs/project/CHAT_LOG.raw.md
