@@ -111,7 +111,7 @@
       // Tope gratuito alcanzado: el número es FREE_LIMIT (de por vida), no el
       // contador en vivo de esta corrida. El precio va fijo al final.
       limitReached: (limit) =>
-        `Alcanzaste el límite gratuito: ${limit} videos eliminados. Desbloquea eliminaciones ilimitadas por $2.99.`
+        `Alcanzaste el límite gratuito: ${limit} videos eliminados. Desbloqueá eliminaciones ilimitadas por $2.99.`
     },
     en: {
       starting: () => "Starting…",

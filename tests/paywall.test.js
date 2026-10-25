@@ -22,7 +22,7 @@ const { flushMicrotasks } = require("./helpers/harness");
 
 const FREE_LIMIT = 100;
 
-const LIMIT_MSG_ES = `Alcanzaste el límite gratuito: ${FREE_LIMIT} videos eliminados. Desbloquea eliminaciones ilimitadas por $2.99.`;
+const LIMIT_MSG_ES = `Alcanzaste el límite gratuito: ${FREE_LIMIT} videos eliminados. Desbloqueá eliminaciones ilimitadas por $2.99.`;
 const LIMIT_MSG_EN = `Free limit reached: ${FREE_LIMIT} videos removed. Unlock unlimited removals for $2.99.`;
 
 const start = (h, extra = {}) => h.send({ action: "START", speed: "turbo", ...extra });
