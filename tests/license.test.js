@@ -237,6 +237,29 @@ test("revalidateLicense: stale and HTTP 500 is a grace period (unchanged)", asyn
   assert.deepEqual(result, { changed: false, license });
 });
 
+test("revalidateLicense: stale and HTTP 429 rate limit is a grace period (unchanged)", async () => {
+  const now = 2_000_000_000;
+  const fetchImpl = createFakeFetch(jsonResponse(429, { error: "Too Many Attempts." }));
+  const license = { key: "k", instanceId: "i", status: "active", validatedAt: 0 };
+  const result = await revalidateLicense(license, { fetchImpl, now });
+  assert.deepEqual(result, { changed: false, license });
+});
+
+test("revalidateLicense: stale and an error payload without a verdict is a grace period", async () => {
+  const now = 2_000_000_000;
+  const fetchImpl = createFakeFetch(jsonResponse(400, { error: "Something went wrong" }));
+  const license = { key: "k", instanceId: "i", status: "active", validatedAt: 0 };
+  const result = await revalidateLicense(license, { fetchImpl, now });
+  assert.deepEqual(result, { changed: false, license });
+});
+
+test("activateLicense: HTTP 429 rate limit reports a network error, not an invalid key", async () => {
+  const fetchImpl = createFakeFetch(jsonResponse(429, { activated: false, error: "Too Many Attempts." }));
+  const result = await activateLicense("KEY", { fetchImpl });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "network");
+});
+
 test("revalidateLicense: stale and a non-JSON body is a grace period (unchanged)", async () => {
   const now = 2_000_000_000;
   const fetchImpl = createFakeFetch({

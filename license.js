@@ -65,6 +65,11 @@
     return params.toString();
   }
 
+  // Rate limiting and server errors say nothing about the key itself.
+  function isTransientStatus(status) {
+    return status === 429 || status >= 500;
+  }
+
   function errorKindFromMessage(message) {
     const text = String(message || "").toLowerCase();
     return text.includes("activation limit") ? "limit" : "invalid";
@@ -98,6 +103,8 @@
     } catch {
       return { ok: false, error: "network" };
     }
+
+    if (isTransientStatus(response.status)) return { ok: false, error: "network" };
 
     let data;
     try {
@@ -152,7 +159,7 @@
       return { changed: false, license };
     }
 
-    if (response.status >= 500) return { changed: false, license };
+    if (isTransientStatus(response.status)) return { changed: false, license };
 
     let data;
     try {
@@ -161,8 +168,12 @@
       return { changed: false, license };
     }
 
+    // Only an explicit verdict revokes; an error payload without `valid` is
+    // treated as transient.
+    if (typeof data.valid !== "boolean") return { changed: false, license };
+
     const remoteStatus = data.license_key && data.license_key.status;
-    const explicitlyInvalid = data.valid !== true || remoteStatus === "disabled" || remoteStatus === "expired";
+    const explicitlyInvalid = data.valid === false || remoteStatus === "disabled" || remoteStatus === "expired";
 
     if (explicitlyInvalid) {
       return { changed: true, license: { ...license, status: "revoked", validatedAt: now } };
