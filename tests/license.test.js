@@ -18,7 +18,10 @@ const {
   revalidateLicense,
   saveLicense,
   loadLicense,
-  loadLifetime
+  loadLifetime,
+  loadLifetimeMerged,
+  loadLicenseMerged,
+  saveLicenseEverywhere
 } = License;
 
 // In-memory stand-in for a chrome.storage.local-like object: a
@@ -212,13 +215,31 @@ test("revalidateLicense: stale and disabled revokes the license", async () => {
   });
 });
 
-test("revalidateLicense: explicit valid:false also revokes", async () => {
+test("revalidateLicense: valid:false without a disabled status keeps the license unchanged (PRO never expires)", async () => {
   const now = 2_000_000_000;
   const fetchImpl = createFakeFetch(jsonResponse(200, { valid: false, license_key: { status: "active" } }));
   const license = { key: "k", instanceId: "i", status: "active", validatedAt: 0 };
   const result = await revalidateLicense(license, { fetchImpl, now });
-  assert.equal(result.changed, true);
-  assert.equal(result.license.status, "revoked");
+  assert.deepEqual(result, { changed: false, license });
+});
+
+test("revalidateLicense: an 'expired' status alone does not revoke either", async () => {
+  const now = 2_000_000_000;
+  const fetchImpl = createFakeFetch(jsonResponse(200, { valid: false, license_key: { status: "expired" } }));
+  const license = { key: "k", instanceId: "i", status: "active", validatedAt: 0 };
+  const result = await revalidateLicense(license, { fetchImpl, now });
+  assert.deepEqual(result, { changed: false, license });
+});
+
+test("revalidateLicense: disabled revokes even if the payload also says valid:false", async () => {
+  const now = 2_000_000_000;
+  const fetchImpl = createFakeFetch(jsonResponse(200, { valid: false, license_key: { status: "disabled" } }));
+  const license = { key: "k", instanceId: "i", status: "active", validatedAt: 0 };
+  const result = await revalidateLicense(license, { fetchImpl, now });
+  assert.deepEqual(result, {
+    changed: true,
+    license: { key: "k", instanceId: "i", status: "revoked", validatedAt: now }
+  });
 });
 
 test("revalidateLicense: stale and a network error is a grace period (unchanged)", async () => {
@@ -293,4 +314,72 @@ test("storage helpers: loadLifetime reads the lifetime counter, defaulting to 0"
   assert.equal(await loadLifetime(storage), 7);
   const empty = createFakeStorage();
   assert.equal(await loadLifetime(empty), 0);
+});
+
+// Stand-in for an unavailable chrome.storage.sync (no Chrome account, sync
+// off, etc.): every method throws, which inside an async helper becomes a
+// rejection, exactly like a real storage area that failed.
+function createThrowingStorage() {
+  const unavailable = () => {
+    throw new Error("sync unavailable");
+  };
+  return { get: unavailable, set: unavailable };
+}
+
+test("loadLifetimeMerged: takes the larger of local and sync", async () => {
+  assert.equal(await loadLifetimeMerged(createFakeStorage({ [LIFETIME_KEY]: 50 }), createFakeStorage({ [LIFETIME_KEY]: 80 })), 80);
+  assert.equal(await loadLifetimeMerged(createFakeStorage({ [LIFETIME_KEY]: 80 }), createFakeStorage({ [LIFETIME_KEY]: 50 })), 80);
+});
+
+test("loadLifetimeMerged: a missing/invalid sync value counts as 0", async () => {
+  assert.equal(await loadLifetimeMerged(createFakeStorage({ [LIFETIME_KEY]: 12 }), createFakeStorage()), 12);
+});
+
+test("loadLifetimeMerged: a throwing sync degrades to local alone", async () => {
+  assert.equal(await loadLifetimeMerged(createFakeStorage({ [LIFETIME_KEY]: 30 }), createThrowingStorage()), 30);
+});
+
+test("loadLicenseMerged: an active local license wins without touching sync", async () => {
+  const local = createFakeStorage({ [LICENSE_KEY]: { key: "L", status: "active" } });
+  const sync = createFakeStorage({ [LICENSE_KEY]: { key: "S", status: "revoked" } });
+  const result = await loadLicenseMerged(local, sync);
+  assert.deepEqual(result, { key: "L", status: "active" });
+  assert.deepEqual(local.data[LICENSE_KEY], { key: "L", status: "active" });
+});
+
+test("loadLicenseMerged: an active sync license is adopted and written back to local", async () => {
+  const local = createFakeStorage();
+  const sync = createFakeStorage({ [LICENSE_KEY]: { key: "S", status: "active" } });
+  const result = await loadLicenseMerged(local, sync);
+  assert.deepEqual(result, { key: "S", status: "active" });
+  assert.deepEqual(local.data[LICENSE_KEY], { key: "S", status: "active" });
+});
+
+test("loadLicenseMerged: neither side active returns the local (possibly null) license and writes nothing back", async () => {
+  const local = createFakeStorage({ [LICENSE_KEY]: { key: "L", status: "revoked" } });
+  const sync = createFakeStorage({ [LICENSE_KEY]: { key: "S", status: "revoked" } });
+  const result = await loadLicenseMerged(local, sync);
+  assert.deepEqual(result, { key: "L", status: "revoked" });
+});
+
+test("loadLicenseMerged: a throwing sync degrades to the local license alone", async () => {
+  const local = createFakeStorage({ [LICENSE_KEY]: { key: "L", status: "active" } });
+  const result = await loadLicenseMerged(local, createThrowingStorage());
+  assert.deepEqual(result, { key: "L", status: "active" });
+});
+
+test("saveLicenseEverywhere: writes to local and sync", async () => {
+  const local = createFakeStorage();
+  const sync = createFakeStorage();
+  const license = { key: "k", status: "active" };
+  await saveLicenseEverywhere(license, local, sync);
+  assert.deepEqual(local.data[LICENSE_KEY], license);
+  assert.deepEqual(sync.data[LICENSE_KEY], license);
+});
+
+test("saveLicenseEverywhere: a failing sync is ignored, local still gets written", async () => {
+  const local = createFakeStorage();
+  const license = { key: "k", status: "active" };
+  await saveLicenseEverywhere(license, local, createThrowingStorage());
+  assert.deepEqual(local.data[LICENSE_KEY], license);
 });

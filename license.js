@@ -137,9 +137,16 @@
     };
   }
 
-  // Revalidates an already-active license. Any network/parsing hiccup or a
-  // server-side 5xx is treated as a grace period: the stored license is
-  // kept as-is rather than being revoked on a transient failure.
+  // Revalidates an already-active license. Any network/parsing hiccup, a
+  // server-side 4xx/429/5xx, or a non-JSON body is treated as a grace
+  // period: the stored license is kept exactly as-is. PRO never expires
+  // once paid (owner decision): the ONLY thing that revokes is an explicit
+  // license_key.status === "disabled" (a refund/chargeback on Lemon
+  // Squeezy's side). A plain valid:false or an "expired" status is NOT a
+  // revoke reason by itself; the license is left untouched and the next
+  // popup open retries. validatedAt only advances on an explicit
+  // valid === true verdict, never on a non-revoking failure, so a flaky
+  // "no" doesn't get recorded as "checked".
   async function revalidateLicense(license, options = {}) {
     const { fetchImpl = global.fetch, now = Date.now() } = options;
 
@@ -168,18 +175,22 @@
       return { changed: false, license };
     }
 
-    // Only an explicit verdict revokes; an error payload without `valid` is
-    // treated as transient.
+    // No explicit verdict at all (e.g. a 4xx error payload with no `valid`
+    // field): treated as transient, same as a network hiccup.
     if (typeof data.valid !== "boolean") return { changed: false, license };
 
     const remoteStatus = data.license_key && data.license_key.status;
-    const explicitlyInvalid = data.valid === false || remoteStatus === "disabled" || remoteStatus === "expired";
-
-    if (explicitlyInvalid) {
+    if (remoteStatus === "disabled") {
       return { changed: true, license: { ...license, status: "revoked", validatedAt: now } };
     }
 
-    return { changed: true, license: { ...license, validatedAt: now } };
+    if (data.valid === true) {
+      return { changed: true, license: { ...license, validatedAt: now } };
+    }
+
+    // valid:false without a disabled status (includes a remote "expired"
+    // read): not a revoke reason, left unchanged for the next popup open.
+    return { changed: false, license };
   }
 
   // Storage helpers: take a chrome.storage.local-like object with a
@@ -196,6 +207,57 @@
   async function loadLifetime(storage) {
     const result = await storage.get(LIFETIME_KEY);
     return (result && result[LIFETIME_KEY]) | 0;
+  }
+
+  // Merges the lifetime counter across chrome.storage.local and
+  // chrome.storage.sync: the counter is monotonic (owner decision: it never
+  // resets), so the larger of the two wins. A missing or non-numeric sync
+  // value counts as 0, and a `sync` storage that throws/rejects (unavailable,
+  // no Chrome account, etc.) degrades to the local value alone.
+  async function loadLifetimeMerged(local, sync) {
+    const localValue = await loadLifetime(local);
+    let syncValue = 0;
+    try {
+      syncValue = await loadLifetime(sync);
+    } catch {
+      syncValue = 0;
+    }
+    return Math.max(localValue, syncValue | 0);
+  }
+
+  // Merges the stored license across local and sync: an active license from
+  // either side wins over a missing/inactive one. When only sync has an
+  // active license (the common reinstall case: local storage is empty but
+  // Chrome sync carried the old profile's license), it's written back to
+  // local so this device doesn't need sync again to stay unlocked. A
+  // throwing/unavailable `sync` degrades to the local license alone.
+  async function loadLicenseMerged(local, sync) {
+    const localLicense = await loadLicense(local);
+    let syncLicense = null;
+    try {
+      syncLicense = await loadLicense(sync);
+    } catch {
+      syncLicense = null;
+    }
+
+    if (isUnlocked(localLicense)) return localLicense;
+    if (isUnlocked(syncLicense)) {
+      try {
+        await saveLicense(syncLicense, local);
+      } catch {}
+      return syncLicense;
+    }
+    return localLicense || syncLicense || null;
+  }
+
+  // Writes the license to local (write-through, same as saveLicense) and
+  // best-effort to sync: a throwing/unavailable sync never fails the save or
+  // blocks the caller.
+  async function saveLicenseEverywhere(license, local, sync) {
+    await saveLicense(license, local);
+    try {
+      await saveLicense(license, sync);
+    } catch {}
   }
 
   const api = {
@@ -215,7 +277,10 @@
     revalidateLicense,
     saveLicense,
     loadLicense,
-    loadLifetime
+    loadLifetime,
+    loadLifetimeMerged,
+    loadLicenseMerged,
+    saveLicenseEverywhere
   };
 
   global.RepostLicense = api;
