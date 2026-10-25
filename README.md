@@ -1,7 +1,7 @@
 # 🧹 TikTok Repost Remover
 
-**Remove every repost from your TikTok profile in one go — free, unlimited, bilingual.**
-**Eliminá todos los reposts de tu perfil de TikTok de una sola vez — gratis, ilimitado y bilingüe.**
+**Remove every repost from your TikTok profile in one go — 100 removals free, then a one-time unlock.**
+**Eliminá todos los reposts de tu perfil de TikTok de una sola vez — 100 gratis, después un desbloqueo único.**
 
 Chrome Extension · Manifest V3 · Vanilla JavaScript · ES / EN
 
@@ -22,7 +22,22 @@ Hundreds of reposts piled up on your profile? Deleting them one by one is tortur
 - 🌐 **Bilingual UI** — full interface and live status messages in English and Spanish, with a persistent toggle.
 - 📊 **Live panel** — animated progress ring with a burst on every removal, real-time status, rescue-queue stats.
 - 🛑 **Safety guards** — switches to the Reposts tab by itself and only goes on once TikTok marks it as selected; opens only the items of your Reposts grid, never suggested/related videos, sidebars or your other profile tabs; won't start on an open video it can't close first; and if TikTok's page no longer has the Reposts tab or grid it knows, it stops before touching anything.
-- 💯 **Free forever** — no premium tier, no removal cap, no accounts.
+- 💰 **100 free removals, then unlock once** — no accounts, no subscription: a one-time $2.99 payment unlocks unlimited removals forever on that browser profile.
+
+### Pricing
+
+The first **100 removals are free**, no account needed. After that, a **one-time $2.99 payment** — handled by [Lemon Squeezy](https://www.lemonsqueezy.com/) as merchant of record — unlocks **unlimited removals, forever**, on that browser profile. No subscription, no recurring charge, no account to create.
+
+The free-removal count is stored locally (and mirrored to your Chrome sync storage, so it can survive a reinstall when Chrome sync is on); it never resets on its own. See [Privacy](#privacy) and [`PRIVACY.md`](PRIVACY.md) for exactly what's stored and what's sent to Lemon Squeezy.
+
+### How to activate
+
+1. When you hit the free limit, the **Start cleaning** button turns into **Unlock — $2.99** in the popup; click it (or the **Buy now** button) to open the Lemon Squeezy checkout in a new tab.
+2. After paying, Lemon Squeezy emails you a receipt with a **license key**.
+3. Open the extension popup, open **"Already paid? Paste your key"**, paste the key, and click **Activate**.
+4. The popup switches to the PRO badge immediately — unlimited removals from then on, no further steps.
+
+A license key can be activated on a limited number of devices (recommended: 10). If you reinstall the extension or move to a new machine, Chrome sync (when on) usually carries your license and counter over automatically; otherwise, paste the same key again to reactivate it there.
 
 ### Installation
 
@@ -75,12 +90,16 @@ For large cleanups (hundreds of reposts), prefer **Safe** mode. Turbo is best fo
 ```
 ├── manifest.json    # Manifest V3, permissions, icons
 ├── content.js       # All automation logic (grid-driven verified removal, rescue, i18n status)
-├── popup.html       # UI: animated panel, speed selector, language toggle
+├── license.js       # Free-limit math + Lemon Squeezy license activation/validation
+├── popup.html       # UI: animated panel, speed selector, language toggle, paywall
 ├── popup.js         # UI logic, i18n dictionaries, messaging with content script
 ├── _locales/        # Localized extension name and description (en, es)
 ├── icon16/48/128/512.png
-├── package.json     # Dev only: test script and devDependencies (not shipped)
+├── package.json     # Dev only: test/pack scripts and devDependencies (not shipped)
 ├── package-lock.json # Dev only: locked versions of the test dependencies (not shipped)
+├── scripts/pack.js  # Dev only: builds the Chrome Web Store upload zip (not shipped)
+├── dev/             # Dev only: popup state preview, not shipped
+├── PRIVACY.md       # Privacy policy (also used as the Chrome Web Store listing policy)
 └── tests/           # Dev only: regression tests (not shipped)
 ```
 
@@ -91,6 +110,7 @@ Key configuration points (all commented in code):
 | Speed presets (ms) | `SPEED_PRESETS` in `content.js` |
 | Timeouts / rescue passes | `CONFIG` in `content.js` |
 | TikTok DOM selectors | `SELECTORS` in `content.js` |
+| Free-limit / checkout constants | `FREE_LIMIT`, `CHECKOUT_URL`, `LS_STORE_ID`, `LS_PRODUCT_ID` in `license.js` |
 | Donation links | `DONATION_URL` / `DOLARAPP_ALIAS` in `popup.js` |
 | UI translations | `UI` in `popup.js`, `I18N` in `content.js` |
 | Chrome Web Store name and description | `_locales/en` and `_locales/es` (`messages.json`) |
@@ -104,11 +124,15 @@ npm install
 npm test
 ```
 
-`npm test` runs `node --test` on `tests/**/*.test.js`. Each test loads the real `content.js` into a [jsdom](https://github.com/jsdom/jsdom) page with fake timers (`@sinonjs/fake-timers`), so a full run takes milliseconds, and drives it through the runtime messages `content.js` handles (`START`, `STOP`, `STATUS`, `SET_LANG`, `SET_SPEED`, `PROBE`), the same ones the popup and the diagnostic probe use. The page is a fake TikTok (`tests/helpers/tiktok-fixture.js`) that copies the Cinema Mode DOM observed live on 2026-09-26: profile tabs, the Reposts grid, the player rows, the repost tags and how they react to synthetic clicks. Set `HARNESS_ECHO=1` to print the page's console output. `package.json`, `package-lock.json`, `tests/` and `node_modules/` are not part of the Chrome Web Store zip.
+`npm test` runs `node --test` on `tests/**/*.test.js`. Each test loads the real `content.js` into a [jsdom](https://github.com/jsdom/jsdom) page with fake timers (`@sinonjs/fake-timers`), so a full run takes milliseconds, and drives it through the runtime messages `content.js` handles (`START`, `STOP`, `STATUS`, `SET_LANG`, `SET_SPEED`, `PROBE`), the same ones the popup and the diagnostic probe use. The page is a fake TikTok (`tests/helpers/tiktok-fixture.js`) that copies the Cinema Mode DOM observed live on 2026-09-26: profile tabs, the Reposts grid, the player rows, the repost tags and how they react to synthetic clicks. Set `HARNESS_ECHO=1` to print the page's console output. `package.json`, `package-lock.json`, `scripts/`, `dev/`, `tests/` and `node_modules/` are not part of the Chrome Web Store zip.
+
+`npm run pack` builds that zip (`tiktok-repost-remover-v<version>.zip`, version read from `manifest.json`) containing exactly the shipped runtime files — see the packaging list in `docs/project/OVERVIEW.md`.
 
 ### Privacy
 
-Everything runs **locally in your browser tab**. The extension never asks for your password and never sends your data anywhere: it makes **zero network requests** to external servers. It stores two things in `chrome.storage.local`, on your computer only: your language preference, and the counters of the latest run (removed, rescued, pending, unverified, whether it's running or finished, the time of the last update and the page path, which includes an @username). They stay there until the next run replaces them, so a page reload can show that a run was interrupted. The optional diagnostic probe (see Troubleshooting) is read-only: only when you run it, it reads your @username and the video links on the page, locally, and shows them only in your own console; nothing is sent anywhere.
+Removal itself still runs **entirely locally in your browser tab**: the extension never asks for your password, and nothing about your TikTok activity, videos, or browsing is ever collected, analyzed, or sent anywhere. The extension talks to exactly one external service, and only from the popup — `api.lemonsqueezy.com` — to activate a license key you paste after buying the unlock (sends the key and a device label like `Chrome Win32`) and to re-check an already-active license about once a week (sends the key and an instance id). No TikTok data, no browsing data, no analytics, no tracking.
+
+It stores, in `chrome.storage.local` (and mirrors the lifetime counter and license to your Chrome sync storage, so they can survive a reinstall when Chrome sync is on): your language preference, the lifetime removal counter (never resets on its own), your license key/status/instance id once unlocked, the timestamp of the last time you opened the checkout page, whether you've already seen the rating prompt, and the counters of the latest run (removed, rescued, pending, unverified, whether it's running or finished, the time of the last update and the page path, which includes an @username). They stay on your computer — and, for the mirrored fields, in your own Chrome sync account — until you uninstall the extension or clear its storage. The optional diagnostic probe (see Troubleshooting) is read-only: only when you run it, it reads your @username and the video links on the page, locally, and shows them only in your own console; nothing is sent anywhere. See [`PRIVACY.md`](PRIVACY.md) for the full privacy policy.
 
 ### Disclaimer
 
@@ -131,7 +155,22 @@ This extension automates actions on TikTok's web interface. Use it **only with y
 - 🌐 **Bilingüe** — interfaz y mensajes de estado en español e inglés, con elección persistente.
 - 📊 **Panel en vivo** — anillo de progreso con onda expansiva por cada borrado, estado en tiempo real y estadísticas de repesca.
 - 🛑 **Protecciones** — pasa sola a la pestaña Compartidos y sigue recién cuando TikTok la marca como seleccionada; abre únicamente los items de tu grilla de Compartidos, nunca videos sugeridos, sidebars ni tus otras pestañas del perfil; no arranca sobre un video abierto que no pueda cerrar antes; y si la página de TikTok ya no tiene la pestaña o la grilla que conoce, frena antes de tocar nada.
-- 💯 **Gratis para siempre** — sin versión premium, sin tope de borrados.
+- 💰 **100 gratis, después desbloqueo único** — sin cuentas, sin suscripción: un pago único de USD 2.99 desbloquea borrados ilimitados para siempre en ese perfil de navegador.
+
+### Precio
+
+Los primeros **100 borrados son gratis**, sin necesidad de cuenta. Después, un **pago único de USD 2.99** — procesado por [Lemon Squeezy](https://www.lemonsqueezy.com/) como comerciante registrado — desbloquea **borrados ilimitados para siempre** en ese perfil de navegador. Sin suscripción, sin cobro recurrente, sin crear ninguna cuenta.
+
+El contador de borrados gratis se guarda localmente (y se refleja en tu almacenamiento sincronizado de Chrome, para que pueda sobrevivir una reinstalación si tenés Chrome sync activado); nunca se reinicia solo. Mirá [Privacidad](#privacidad) y [`PRIVACY.md`](PRIVACY.md) para ver exactamente qué se guarda y qué se le envía a Lemon Squeezy.
+
+### Cómo activar
+
+1. Al llegar al límite gratis, el botón **Iniciar limpieza** se convierte en **Desbloquear — $2.99** en el popup; tocalo (o el botón **Comprar ahora**) para abrir el checkout de Lemon Squeezy en una pestaña nueva.
+2. Después de pagar, Lemon Squeezy te manda por mail un recibo con una **clave de licencia**.
+3. Abrí el popup de la extensión, abrí **"¿Ya pagaste? Pegá tu clave"**, pegá la clave y tocá **Activar**.
+4. El popup pasa a la insignia PRO al instante — borrados ilimitados desde ese momento, sin ningún paso más.
+
+Una clave de licencia se puede activar en una cantidad limitada de dispositivos (recomendado: 10). Si reinstalás la extensión o cambiás de máquina, Chrome sync (si está activado) suele llevar tu licencia y contador automáticamente; si no, pegá la misma clave de nuevo para reactivarla ahí.
 
 ### Instalación
 
@@ -179,7 +218,9 @@ Para limpiezas grandes usá el modo **Seguro**. Turbo es para tandas cortas: Tik
 
 ### Privacidad
 
-Todo corre **localmente en tu pestaña**. La extensión no pide tu contraseña y nunca envía tus datos a ningún lado: no hace ninguna petición a servidores externos. Guarda dos cosas en `chrome.storage.local`, solo en tu computadora: tu preferencia de idioma y los contadores de la última corrida (eliminados, rescatados, pendientes, sin verificar, si está corriendo o terminó, la hora de la última actualización y la ruta de la página, que incluye un @usuario). Quedan ahí hasta que la corrida siguiente los reemplaza, para que una recarga pueda avisar que la corrida se interrumpió. La sonda de diagnóstico opcional (ver Solución de problemas) es de solo lectura: solo cuando la corrés, lee tu @usuario y los links de videos de la página, localmente, y los muestra solo en tu propia consola; no se envía nada a ningún lado.
+La limpieza en sí corre **enteramente local en tu pestaña**: la extensión no pide tu contraseña, y nada de tu actividad, tus videos o tu navegación en TikTok se recolecta, analiza o envía a ningún lado. La extensión habla con exactamente un servicio externo, y solo desde el popup — `api.lemonsqueezy.com` — para activar una clave de licencia que pegás después de comprar el desbloqueo (manda la clave y una etiqueta de dispositivo como `Chrome Win32`) y para revalidar una licencia ya activa una vez por semana aproximadamente (manda la clave y un id de instancia). Sin datos de TikTok, sin datos de navegación, sin analítica, sin rastreo.
+
+Guarda, en `chrome.storage.local` (y refleja el contador de por vida y la licencia en tu almacenamiento sincronizado de Chrome, para que puedan sobrevivir una reinstalación si tenés Chrome sync activado): tu preferencia de idioma, el contador de borrados de por vida (nunca se reinicia solo), tu clave de licencia/estado/id de instancia una vez desbloqueada, la hora de la última vez que abriste la página de pago, si ya viste el aviso para calificar la extensión, y los contadores de la última corrida (eliminados, rescatados, pendientes, sin verificar, si está corriendo o terminó, la hora de la última actualización y la ruta de la página, que incluye un @usuario). Quedan en tu computadora —y, los campos reflejados, en tu propia cuenta de Chrome sync— hasta que desinstalás la extensión o le borrás el almacenamiento. La sonda de diagnóstico opcional (ver Solución de problemas) es de solo lectura: solo cuando la corrés, lee tu @usuario y los links de videos de la página, localmente, y los muestra solo en tu propia consola; no se envía nada a ningún lado. Mirá [`PRIVACY.md`](PRIVACY.md) (en inglés) para la política de privacidad completa.
 
 ### Aviso
 
@@ -189,8 +230,8 @@ Esta extensión automatiza acciones sobre la interfaz web de TikTok. Usala **sol
 
 ## ☕ Support / Apoyá el proyecto
 
-This tool is and will always be free. If it saved you hours of clicking:
-Esta herramienta es y será siempre gratuita. Si te ahorró horas de clicks:
+Beyond the one-time unlock, if this tool saved you hours of clicking, you can also support its development directly:
+Más allá del desbloqueo único, si esta herramienta te ahorró horas de clicks, también podés apoyar su desarrollo directamente:
 
 - 💛 **PayPal:** [paypal.com/paypalme/aledellabianca](https://www.paypal.com/paypalme/aledellabianca)
 - 💵 **DolarApp** (USD/EUR from any country): alias `eldella123.dolarapp`

@@ -4,7 +4,7 @@
     "description": "Extension name shown in Chrome and on the Chrome Web Store listing. Chrome allows at most 75 characters."
   },
   "appDesc": {
-    "message": "Bulk-remove all the reposts from your TikTok profile using TikTok on the web. Free and unlimited.",
+    "message": "Bulk-remove reposts from your TikTok profile. 100 free removals, then a one-time unlock for unlimited use.",
     "description": "Extension summary shown in Chrome and on the Chrome Web Store listing. Chrome allows at most 132 characters."
   }
 }
