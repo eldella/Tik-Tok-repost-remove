@@ -56,6 +56,15 @@ Chrome DevTools' Rendering tab → "Emulate CSS media feature prefers-reduced-tr
 `tabs.create` calls (Buy now, donation links) are logged in the small panel on the
 left instead of actually opening a tab.
 
+## Verify motion in real time
+
+`node dev/cdp-probe.mjs <state> [ms ...]` (e.g. `node dev/cdp-probe.mjs activating 900 2000 5000`)
+opens the preview frame in headless Chrome over the DevTools protocol, and at each delay prints
+the real DOM state (badge, Start label + opacity, dim class, overlay classes, card visibility,
+running animations) and saves a screenshot to `$OUT` (default `<os tmp>/repost-cdp`). Use it
+instead of `chrome --screenshot --virtual-time-budget`, which freezes animations mid-way and
+shows false bugs. Requires Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe`.
+
 ## Not shipped
 
 This whole `dev/` directory is a development aid only. It is not part of the three
