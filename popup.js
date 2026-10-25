@@ -45,6 +45,9 @@ const UI = {
     footer: "Usalo con tu propia cuenta · Turbo aumenta el riesgo de límite temporal de TikTok",
     // ---------- Paywall: badge, tarjeta de desbloqueo, activación ----------
     tagPro: "PRO",
+    // Tope gratuito alcanzado y sin PRO (ver renderBadge): reemplaza al "0
+    // gratis" que no explicaba nada.
+    tagLimitReached: "Límite alcanzado",
     badgeFree: "{n} gratis",
     unlockTitle: "Desbloqueá ilimitado",
     unlockDesc: "$2.99, pago único. Eliminaciones ilimitadas para siempre.",
@@ -108,6 +111,9 @@ const UI = {
     footer: "Use it with your own account · Turbo increases the risk of a temporary TikTok limit",
     // ---------- Paywall: badge, unlock card, activation ----------
     tagPro: "PRO",
+    // Free quota reached and not PRO (see renderBadge): replaces the
+    // "0 free left" that explained nothing.
+    tagLimitReached: "Limit reached",
     badgeFree: "{n} free left",
     unlockTitle: "Unlock unlimited",
     unlockDesc: "$2.99 one-time payment. Unlimited removals forever.",
@@ -154,6 +160,7 @@ const statusLine = document.getElementById("statusLine");
 const speedGroup = document.getElementById("speedGroup");
 const langGroup = document.getElementById("langGroup");
 const appTitle = document.getElementById("appTitle");
+const wrapEl = document.querySelector(".wrap");
 
 // ---------------------------------------------------------------------------
 // Paywall: licencia, badge de gratis-restantes, tarjeta de desbloqueo.
@@ -370,18 +377,18 @@ function playUnlockSheetExit() {
 }
 
 // Resto de la popup atenuado brevemente detrás de la tarjeta, nunca la
-// tarjeta misma. Solo opacidad: válido tal cual bajo movimiento reducido.
-const DIM_SIBLINGS_SELECTOR = ".wrap > *:not(.unlock):not(#borderSweep)";
+// tarjeta misma. Un solo toggle de clase en .wrap (ver el CSS de
+// .wrap.dim-siblings en popup.html) en vez de dos Animation de Web
+// Animations API separadas: con dos Animation independientes (una de ida,
+// una de vuelta, ambas fill:forwards) el popup real se quedaba con los
+// hermanos pegados en 0.55 de opacidad — un solo valor de clase por vez no
+// tiene esa ambigüedad de "qué Animation gana", y es trivial de verificar
+// en los tests (classList, sin depender de Animation, que jsdom ni
+// siquiera implementa). La transition vive en CSS, así que bajo
+// movimiento reducido (transition:none global) el cambio es instantáneo
+// en vez de animado, que sigue siendo válido: es solo opacidad.
 function dimSiblings(dim) {
-  document.querySelectorAll(DIM_SIBLINGS_SELECTOR).forEach((el) => {
-    trackAnimation(
-      waapi(
-        el,
-        dim ? [{ opacity: 1 }, { opacity: 0.55 }] : [{ opacity: 0.55 }, { opacity: 1 }],
-        { duration: 320, easing: EASE_APPLE, fill: "forwards" }
-      )
-    );
-  });
+  wrapEl.classList.toggle("dim-siblings", dim);
 }
 
 function punchUnlockCard() {
@@ -457,6 +464,22 @@ function openCheckout() {
     chrome.storage.local.set({ checkoutOpenedAt: Date.now() });
   } catch (e) {}
   chrome.tabs.create({ url });
+}
+
+// Sin CHECKOUT_URL configurada todavía (TODO en license.js, ver el botón
+// Iniciar bloqueado más abajo), no hay checkout que abrir: en vez de no
+// hacer nada, lleva la vista a la tarjeta que ya explica el desbloqueo y
+// tiene el campo de activación.
+function focusUnlockCard() {
+  if (!unlockCard) return;
+  try {
+    if (typeof unlockCard.scrollIntoView === "function") {
+      unlockCard.scrollIntoView({ behavior: motionOn() ? "smooth" : "auto", block: "center" });
+    }
+  } catch (e) {}
+  try {
+    unlockCard.focus({ preventScroll: true });
+  } catch (e) {}
 }
 
 // ---------- Activando: pastilla FLIP + anillo-cometa + texto de estado ----------
@@ -757,8 +780,15 @@ let startBtnDisabledByRun = false;
 
 let lastLimitEmphasized = false;
 
+// Bloqueado por el tope gratuito (ver pulseLimitReachedCard/
+// updateStartButtonLabel) ya NO deshabilita Iniciar: en ese estado es la
+// CTA principal ("Desbloquear — $2.99") y tiene que poder clickearse para
+// abrir el checkout — un botón disabled no recibe click real de un
+// usuario, así que antes esa rama del listener de abajo era inalcanzable.
+// Solo la corrida en curso (startBtnDisabledByRun) sigue apagando el
+// botón.
 function applyStartLock() {
-  startBtn.disabled = startBtnDisabledByRun || (paywallLimitReached && !paywallUnlocked);
+  startBtn.disabled = startBtnDisabledByRun;
   updateStartButtonLabel();
 }
 
@@ -780,10 +810,20 @@ function setActivateLoading(loading) {
   activateBtn.textContent = ui(loading ? "activateBtnLoading" : "activateBtn");
 }
 
-// Pinta el badge (GRATIS/N gratis vs PRO) y decide qué tarjeta se ve.
+// Pinta el badge (GRATIS/N gratis/Límite alcanzado vs PRO) y decide qué
+// tarjeta se ve.
 function renderBadge() {
+  // Tope alcanzado y sin PRO: "Límite alcanzado"/"Limit reached" en vez de
+  // "0 gratis", que no explicaba nada. Mismo token --warn que PRO (chip
+  // .limit), pero una clase distinta: no es un logro, es un aviso.
+  const limitNow = paywallLimitReached && !paywallUnlocked;
   badgeTag.classList.toggle("pro", paywallUnlocked);
-  badgeTag.textContent = paywallUnlocked ? ui("tagPro") : ui("badgeFree").replace("{n}", paywallRemaining);
+  badgeTag.classList.toggle("limit", limitNow);
+  badgeTag.textContent = paywallUnlocked
+    ? ui("tagPro")
+    : limitNow
+      ? ui("tagLimitReached")
+      : ui("badgeFree").replace("{n}", paywallRemaining);
 
   // syncUnlockCardVisibility solo anima un montaje/desmontaje real (p.ej.
   // una licencia revocada por revalidación hace reaparecer la tarjeta de
@@ -796,7 +836,6 @@ function renderBadge() {
 
   // El "punch" + atenuado de hermanos solo juega la primera vez que se
   // llega al tope, no en cada sondeo que repita limitReached:true.
-  const limitNow = paywallLimitReached && !paywallUnlocked;
   if (limitNow && !lastLimitEmphasized) pulseLimitReachedCard();
   lastLimitEmphasized = limitNow;
 
@@ -972,7 +1011,9 @@ const ratePrompt = document.getElementById("ratePrompt");
 const rateBody = document.getElementById("rateBody");
 const rateNowBtn = document.getElementById("rateNowBtn");
 const rateLaterBtn = document.getElementById("rateLaterBtn");
-const wrapEl = document.querySelector(".wrap");
+// wrapEl ya se tomó más arriba (junto con el resto de los elementos del
+// paywall): pulseLimitReachedCard() lo necesita antes de que el panel de
+// valoración exista en el archivo.
 
 let rateState = { rated: false, snoozeUntil: 0 };
 let ratePromptShown = false;
@@ -1292,7 +1333,11 @@ startBtn.addEventListener("click", async () => {
   // resalta la tarjeta que ya tiene la explicación completa.
   if (startLabelLocked) {
     pulseLimitReachedCard();
-    openCheckout();
+    if (License && License.CHECKOUT_URL) {
+      openCheckout();
+    } else {
+      focusUnlockCard();
+    }
     return;
   }
 

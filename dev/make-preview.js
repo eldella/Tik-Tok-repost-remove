@@ -114,13 +114,6 @@ function buildFrameHtml(popupHtml) {
         runtime: {}
       };
 
-      // CHECKOUT_URL viene vacío en license.js (todavía no hay IDs reales);
-      // para poder demostrar el botón de compra en esta vista de desarrollo
-      // nomás, se lo pisa después de que license.js cargue.
-      window.addEventListener("DOMContentLoaded", function () {
-        if (window.RepostLicense) window.RepostLicense.CHECKOUT_URL = "https://example.com/checkout-preview";
-      });
-
       window.matchMedia = function (query) {
         return {
           matches: reduced && String(query).indexOf("prefers-reduced-motion") !== -1,
@@ -184,6 +177,19 @@ ${style}
 ${mockScript}
 ${bodyMarkup}
 <script src="../license.js"></script>
+<script>
+  // CHECKOUT_URL viene vacío en license.js (todavía no hay IDs reales de
+  // Lemon Squeezy); para que esta vista de desarrollo muestre el botón de
+  // compra como se va a ver una vez configurado, se lo pisa acá: después
+  // de license.js (RepostLicense ya existe) y ANTES de popup.js, que lee
+  // License.CHECKOUT_URL recién al cargar (renderBuyButtonAvailability()
+  // corre de forma síncrona apenas carga popup.js, no espera a
+  // DOMContentLoaded) — pisarlo después de eso, como hacía esta vista
+  // antes, llegaba tarde y el botón quedaba deshabilitado igual.
+  if (window.RepostLicense) {
+    window.RepostLicense.CHECKOUT_URL = "https://example.lemonsqueezy.com/checkout/preview";
+  }
+</script>
 <script src="../popup.js"></script>
 </body>
 </html>

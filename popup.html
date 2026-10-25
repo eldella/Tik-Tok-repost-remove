@@ -166,6 +166,21 @@
     to   { opacity: 1; transform: translateY(0); }
   }
 
+  /* Atenuado transitorio de hermanos cuando se alcanza el tope gratuito
+     (ver pulseLimitReachedCard en popup.js). Antes esto se animaba con dos
+     Animation de Web Animations API separadas (una de ida, una de vuelta,
+     ambas fill:forwards) y en el popup real se quedaba pegado en 0.55 de
+     opacidad en vez de volver a 1 — un único toggle de clase con transition
+     no tiene ese riesgo: solo hay un valor final posible por cada estado de
+     la clase, y es trivial de verificar en los tests (classList, no un
+     Animation que jsdom ni siquiera implementa). */
+  .wrap > *:not(.unlock) {
+    transition: opacity 320ms var(--ease-apple);
+  }
+  .wrap.dim-siblings > *:not(.unlock) {
+    opacity: 0.55;
+  }
+
   /* ---------- Micro-interacciones de botones ---------- */
   button {
     position: relative;
@@ -249,15 +264,13 @@
     border-color: var(--warn);
     box-shadow: 0 0 8px rgba(255,181,71,0.3) inset;
   }
-  /* Brillo de un solo paso cuando el badge pasa a PRO (ver playPaidSequence). */
-  @keyframes badge-shine {
-    0%   { background-position: 200% 0; }
-    100% { background-position: -40% 0; }
-  }
-  header .tag.shine {
-    background-image: linear-gradient(120deg, transparent 30%, rgba(255,255,255,0.75) 50%, transparent 70%);
-    background-size: 220% 100%;
-    animation: badge-shine 650ms var(--ease-apple) 1;
+  /* Tope gratuito alcanzado (sin PRO): mismo token --warn que PRO, pero es
+     un chip distinto — nunca se muestran a la vez, pero "alcanzado" no es
+     un logro como PRO, es un aviso. */
+  header .tag.limit {
+    color: var(--warn);
+    border-color: var(--warn);
+    box-shadow: 0 0 8px rgba(255,181,71,0.3) inset;
   }
   .subtitle { font-size: 11px; color: var(--text-dim); margin: 4px 0 14px; }
 
@@ -555,6 +568,10 @@
     padding: 12px 14px;
     text-align: center;
     overflow: hidden;
+    /* Mismo motivo que .ring-zone: el fondo es casi transparente (6%) y
+       sin desenfoque las partículas de .bg (ver más abajo) se veían como
+       puntitos sueltos flotando encima de la tarjeta. */
+    backdrop-filter: blur(6px);
   }
   .donate::after {
     content: "";
@@ -687,6 +704,10 @@
     padding: 12px 14px;
     text-align: center;
     overflow: hidden;
+    /* Mismo motivo que .ring-zone/.donate: sin esto, las partículas de
+       fondo (.bg) se veían como puntitos sueltos atravesando la tarjeta,
+       muy notorio justo debajo de la fila de la clave de licencia. */
+    backdrop-filter: blur(6px);
   }
   .unlock::after {
     content: "";
@@ -759,6 +780,16 @@
   #licenseKeyInput::placeholder { color: var(--text-dim); opacity: 0.7; }
   #licenseKeyInput:hover { border-color: rgba(255,255,255,0.24); }
   #licenseKeyInput:disabled { opacity: 0.55; cursor: not-allowed; }
+  /* Un solo anillo de foco: el :focus-visible global (outline redondeado a
+     6px con 2px de separación) no coincidía con el radio propio del input
+     (8px), así que se veían dos trazos cian concéntricos. Acá se apaga ese
+     outline genérico para este input nomás y se reemplaza por un único
+     box-shadow que sigue el mismo radio del borde. */
+  #licenseKeyInput:focus-visible {
+    outline: none;
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 2px rgba(37,244,238,0.35);
+  }
   /* Clave inválida: sacudida estilo contraseña de macOS. La regla global de
      prefers-reduced-motion de abajo apaga la animación sola; el borde rojo
      (no animado) queda como única señal en ese caso. */
@@ -1048,7 +1079,10 @@
 
     /* Movimiento reducido no es "sin respuesta": la hoja pierde el
        desplazamiento vestibular pero conserva un fundido corto, que es
-       lo que hace legible que apareció algo. */
+       lo que hace legible que apareció algo. Mismo criterio para la
+       confirmación de pago: el círculo y el check aparecen ya resueltos
+       (sin escala/blur/trazo, por la regla global de arriba), pero el
+       overlay en sí conserva un fundido breve. */
     #ratePrompt { transition: opacity 160ms linear !important; }
     #ratePrompt .rate-card { transform: none !important; }
     #ratePrompt .star { opacity: 1 !important; transform: none !important; }
@@ -1158,7 +1192,11 @@
   <!-- 🔓 Tarjeta de desbloqueo PRO: ocupa el lugar de la de donación
        mientras no haya una licencia activa. popup.js alterna [hidden]
        entre esta y .donate; nunca se muestran las dos juntas. -->
-  <div class="unlock" id="unlockCard">
+  <!-- tabindex="-1": foco programático cuando se hace click en Iniciar ya
+       bloqueado por el tope y todavía no hay CHECKOUT_URL configurada (ver
+       focusUnlockCard en popup.js) — nunca entra en el orden de tabulación
+       normal. -->
+  <div class="unlock" id="unlockCard" tabindex="-1">
     <p class="unlock-title" data-i18n="unlockTitle">Desbloqueá ilimitado</p>
     <p class="unlock-desc" data-i18n="unlockDesc">$2.99, pago único. Eliminaciones ilimitadas para siempre.</p>
     <button id="buyBtn" type="button"><span data-i18n="buyBtn">Comprar ahora</span></button>

@@ -273,11 +273,18 @@ test("un error de red al activar muestra el mensaje de red y no esconde la tarje
   assert.equal(el(p, "unlockCard").hidden, false);
 });
 
-test("START devolviendo limitReached resalta la tarjeta de desbloqueo y apaga Iniciar", async (t) => {
+test("START devolviendo limitReached resalta la tarjeta de desbloqueo, pero Iniciar sigue habilitado (es la CTA de compra)", async (t) => {
   const tab = { id: 7, url: "https://www.tiktok.com/@me" };
+  let startCalls = 0;
   const p = loadPopup({
     tabs: [tab],
-    sendMessageImpl: (message) => (message.action === "START" ? { ok: false, limitReached: true } : { ok: true })
+    sendMessageImpl: (message) => {
+      if (message.action === "START") {
+        startCalls++;
+        return { ok: false, limitReached: true };
+      }
+      return { ok: true };
+    }
   });
   t.after(() => p.close());
 
@@ -286,7 +293,48 @@ test("START devolviendo limitReached resalta la tarjeta de desbloqueo y apaga In
   el(p, "startBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
 
   await waitFor(() => el(p, "unlockCard").classList.contains("highlight"));
-  assert.equal(el(p, "startBtn").disabled, true);
+  // Bloqueado por el tope: nunca disabled (antes un botón disabled no
+  // podía recibir un click real de un usuario, dejando la rama "abrir
+  // checkout" del listener inalcanzable).
+  assert.equal(el(p, "startBtn").disabled, false);
+  assert.equal(startCalls, 1);
+
+  // CHECKOUT_URL viene vacía en license.js tal cual se shipea hoy: un
+  // segundo click, ya bloqueado, no intenta arrancar de nuevo — lleva el
+  // foco a la tarjeta de desbloqueo en vez de abrir un checkout que
+  // todavía no existe (ver focusUnlockCard en popup.js).
+  el(p, "startBtn").dispatchEvent(new p.window.Event("click", { bubbles: true }));
+  await waitFor(() => p.document.activeElement === el(p, "unlockCard"));
+  assert.equal(startCalls, 1);
+});
+
+test('el tope alcanzado sin PRO atenúa brevemente el resto de la popup, pero no se queda pegado', async (t) => {
+  const p = loadPopup({ local: { lifetimeRemoved: 100 } });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "unlockCard").classList.contains("highlight"));
+  // En el mismo tick que el highlight, dimSiblings(true) ya puso la clase
+  // (ver pulseLimitReachedCard): si nunca se activó, este test no probaría
+  // nada.
+  assert.equal(p.document.querySelector(".wrap").classList.contains("dim-siblings"), true);
+
+  await waitFor(() => !p.document.querySelector(".wrap").classList.contains("dim-siblings"), { timeoutMs: 1000 });
+  assert.equal(p.document.querySelector(".wrap").classList.contains("dim-siblings"), false);
+  const header = p.document.querySelector(".wrap > header");
+  assert.equal(header.style.opacity, "");
+});
+
+test('badge en el tope sin PRO muestra "Límite alcanzado" en vez de "0 gratis"', async (t) => {
+  const p = loadPopup({ local: { lifetimeRemoved: 100 } });
+  t.after(() => p.close());
+
+  await waitFor(() => el(p, "badgeTag").textContent === "Límite alcanzado");
+  assert.equal(el(p, "badgeTag").classList.contains("limit"), true);
+  assert.equal(el(p, "badgeTag").classList.contains("pro"), false);
+
+  const enBtn = p.document.querySelector('#langGroup button[data-lang="en"]');
+  enBtn.dispatchEvent(new p.window.Event("click", { bubbles: true }));
+  await waitFor(() => el(p, "badgeTag").textContent === "Limit reached");
 });
 
 test("la tarjeta de donación ya no incluye el selector de DolarApp", async (t) => {
