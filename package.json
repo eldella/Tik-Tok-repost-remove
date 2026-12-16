@@ -5,7 +5,8 @@
     "node": "^22.13.0 || >=24.0.0"
   },
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test \"tests/**/*.test.js\"",
+    "pack": "node scripts/pack.js"
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "^15.4.0",

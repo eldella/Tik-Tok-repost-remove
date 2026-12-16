@@ -107,8 +107,11 @@ function watchToggleClicks(h) {
       const target = event.target;
       const action = target && target.closest && target.closest(TOGGLE);
       if (!action) return;
+      // El tag/acción ya no está dentro de ninguna fila (recon de diciembre
+      // 2026): su id es siempre el de la URL actual (ver onToggle en el
+      // fixture), y rowHasTag se mira en toda la raíz, no en una fila.
       const row = action.closest(`[${ROW_ATTR}]`);
-      const rowId = row ? row.getAttribute(ROW_ATTR) : null;
+      const rowId = h.tiktok.currentId();
       const lastGridClick = h.tiktok.eventsOf("grid-click").slice(-1)[0];
       seen.push({
         rowId,
@@ -116,7 +119,8 @@ function watchToggleClicks(h) {
         openedId: lastGridClick ? lastGridClick.id : null,
         inModal: !!action.closest('[aria-modal="true"]'),
         connected: action.isConnected,
-        rowHasTag: !!(row && row.querySelector(TAG)),
+        insideAnyRow: !!row,
+        rowHasTag: !!h.document.querySelector(`[aria-modal="true"] ${TAG}`),
         serverReposted: rowId ? h.tiktok.server.isReposted(rowId) : null,
         at: h.clock.now
       });
@@ -154,9 +158,10 @@ function assertToggleSafety(h) {
   const perRow = new Map();
   for (const c of h.toggles) {
     assert.ok(c.connected && c.inModal, "the toggle click landed on a node inside the player");
-    assert.equal(c.rowId, c.urlId, "the toggle click landed on the current item's row, never a neighbour");
+    assert.equal(c.insideAnyRow, false, "the toggle click landed outside any row, as TikTok renders it now");
+    assert.equal(c.rowId, c.urlId, "the toggle click landed on the current item, never a neighbour");
     assert.equal(c.rowId, c.openedId, "the toggle click landed on the item opened from the grid");
-    assert.equal(c.rowHasTag, true, "the row showed the repost tag at click time");
+    assert.equal(c.rowHasTag, true, "the player showed the repost tag at click time");
     assert.equal(c.serverReposted, true, "the item was reposted at click time, so the click removes and never re-adds");
     perRow.set(c.rowId, (perRow.get(c.rowId) || 0) + 1);
   }
@@ -469,17 +474,22 @@ test("no toggle click ever lands on a row that lacks the tag at click time", asy
   ];
   const h = await profile(t, { items });
   const tampered = new Set();
+  // El tag/acción ya no vive en la fila de cada item (recon de diciembre
+  // 2026): hay una sola capa compartida para el item actual, así que
+  // tamperear solo tiene sentido mientras ESE item sea el que muestra la URL.
+  const tagsLayer = () => h.document.querySelector('[aria-modal="true"] [data-e2e="anchoring-description-layer"]');
   const tamper = (id, fn) => {
-    const open = h.tiktok.eventsOf("open").find((e) => e.id === id);
-    if (!open || tampered.has(id)) return;
+    if (tampered.has(id) || h.tiktok.currentId() !== id) return;
+    const layer = tagsLayer();
+    if (!layer) return;
     tampered.add(id);
-    fn(h.document.querySelector(`[aria-modal="true"] [${ROW_ATTR}="${id}"]`));
+    fn(layer);
   };
 
   await start(h);
   await h.until(async () => {
-    tamper(gone.id, (row) => row.querySelector('[class*="DivPriorityTagsContainer"]').replaceChildren());
-    tamper(half.id, (row) => row.querySelector(TAG).parentElement.remove());
+    tamper(gone.id, (layer) => layer.replaceChildren());
+    tamper(half.id, (layer) => layer.querySelector(TAG).parentElement.remove());
     const s = await h.status();
     return !s.running && !s.stopping ? s : null;
   }, { timeoutMs: 600000 });
@@ -495,6 +505,26 @@ test("no toggle click ever lands on a row that lacks the tag at click time", asy
   assert.equal(h.tiktok.toggleClicks(plain.id), 1);
   assert.deepEqual([end.removed, end.pending, end.unverified], [3, 0, 1]);
   assert.equal(end.rescued, 1);
+  assertToggleSafety(h);
+  assertNothingForbidden(h);
+});
+
+test("more than one repost-tag/repost-action-tag at once (ambiguous) is never read or clicked", async (t) => {
+  // No visto en vivo (hoy solo existe una instancia a la vez): si TikTok
+  // alguna vez monta más de una, content.js la trata como ausente en vez de
+  // arriesgar a leer o clickear la de otro item (ver singleMatch en
+  // content.js y SELECTORS.repostTag). El item sigue compartido en el
+  // "servidor": si el código clickeara cualquiera de las dos lo sacaría de
+  // compartido igual, así que un 0 acá prueba la guarda, no un accidente.
+  const h = await profile(t, { items: repostItems(1), duplicateActiveTag: true });
+  const [id] = idsOf(h);
+
+  await start(h);
+  const end = await runToEnd(h);
+  assert.equal(end.message, MSG.es.noneFound);
+  assert.deepEqual([end.removed, end.pending, end.unverified], [0, 0, 0]);
+  assert.equal(h.tiktok.toggleClicks(id), 0);
+  assert.equal(h.tiktok.server.isReposted(id), true);
   assertToggleSafety(h);
   assertNothingForbidden(h);
 });
@@ -533,7 +563,7 @@ test("the same item listed twice in the grid (under another @user) is opened and
   assertToggleSafety(h);
 });
 
-test("PROBE with the player open reports the cinema root, the current row and the tags per row, read-only", async (t) => {
+test("PROBE with the player open reports the cinema root, the current row and the active item's tag, read-only", async (t) => {
   const [a, b, c] = repostItems(3);
   const h = await profile(t, { items: [a, b, { ...c, stale: true }] });
   await h.advance(h.tiktok.options.skeletonMs);
@@ -555,15 +585,18 @@ test("PROBE with the player open reports the cinema root, the current row and th
   assert.equal(cinema.currentRowMatches, 1);
   assert.equal(cinema.repostState, "reposted");
   assert.equal(cinema.rowCount, 3);
+  // Desde el recon de diciembre 2026, TikTok ya no anida el tag/acción
+  // dentro de cada fila: las tres dan 0 adentro, y la del item activo (b)
+  // aparece en tagsOutsideRows en su lugar.
   assert.deepEqual(
     cinema.rows.map(({ id, current, repostTag, repostActionTag }) => ({ id, current, repostTag, repostActionTag })),
     [
-      { id: a.id, current: false, repostTag: 1, repostActionTag: 1 },
-      { id: b.id, current: true, repostTag: 1, repostActionTag: 1 },
+      { id: a.id, current: false, repostTag: 0, repostActionTag: 0 },
+      { id: b.id, current: true, repostTag: 0, repostActionTag: 0 },
       { id: c.id, current: false, repostTag: 0, repostActionTag: 0 }
     ]
   );
-  assert.equal(cinema.tagsOutsideRows, 0);
+  assert.equal(cinema.tagsOutsideRows, 2);
   assert.equal(cinema.currentActionTag.dataE2e, "repost-action-tag");
   assert.equal(cinema.currentActionTag.inDialog, true);
   assert.equal(cinema.exitButton.dataE2e, "cinema-mode-exit");

@@ -211,14 +211,26 @@
     // El reproductor ("Cinema Mode", visto en vivo). Su raíz es un
     // [aria-modal="true"] que monta la fila del item actual y al menos una
     // vecina, y cada fila lleva el ID del item en este atributo (data-index
-    // no es estable). El estado se lee y se clickea SOLO dentro de la fila
-    // cuyo ID es el de la URL y el del item abierto: la vecina también puede
-    // estar compartida, y un query sobre la raíz entera agarraba su tag.
+    // no es estable). getCurrentRow(key) sigue siendo cómo se confirma que ESE
+    // item (y no una vecina) es el que se está mostrando, antes de leer nada.
     cinemaRoot: '[aria-modal="true"]',
     cinemaRowAttr: "data-cinema-mode-snap-row",
-    // La PRESENCIA de estos dos en la fila es la señal de "compartido por
-    // vos"; sin repost no existen. El texto del tag varía ("Lo compartiste",
-    // "2 lo compartió") y nunca se usa como señal.
+    // La PRESENCIA de estos dos es la señal de "compartido por vos"; sin
+    // repost no existen. El texto del tag varía ("Lo compartiste", "2 lo
+    // compartió") y nunca se usa como señal.
+    //
+    // Recon en vivo (diciembre 2026): TikTok dejó de anidar estos dos adentro
+    // de la fila del item ([data-cinema-mode-snap-row]); ahora cuelgan de un
+    // contenedor de overlay hermano de la fila (...anchoring-description-layer
+    // / DivPriorityTagsContainer / DivBottomVideoInfoContent), directo dentro
+    // de la raíz del reproductor. Por eso readRepostTags() ya NO los busca
+    // dentro de la fila (buscarlos ahí daba siempre null: la fila montada sin
+    // los tags no es prueba de "ya no está compartido"). Se confirmó en vivo
+    // que solo existe UNA instancia de cada uno en toda la raíz a la vez
+    // (TikTok solo monta el tag/acción del item activo, no el de las
+    // vecinas), así que buscarlos en la raíz entera es seguro: no hay tag
+    // ajeno que agarrar por error. Si TikTok algún día vuelve a montar más de
+    // una instancia a la vez, esto hay que revisarlo.
     repostTag: '[data-e2e="repost-tag"]',
     // El único control que quita el repost: un <div> sin role ni aria. Es un
     // toggle, así que un segundo click puede volver a agregarlo.
@@ -569,20 +581,39 @@
     return rows.length === 1 ? rows[0] : null;
   }
 
-  // Los dos tags de la fila de <key>, o null si la fila no está.
+  // Un solo nodo que matchea <sel> dentro de <root>, o null si hay 0 o más de
+  // 1: con más de una instancia no hay forma de saber cuál es la del item
+  // activo (ver nota en SELECTORS.repostTag), así que se trata como "no
+  // encontrado" en vez de arriesgar a leer o clickear la de un vecino.
+  function singleMatch(root, sel) {
+    const found = root.querySelectorAll(sel);
+    if (found.length > 1) {
+      console.warn(`[TikTokRepostRemover] Más de una instancia de "${sel}" en el reproductor; ambiguo, lo trato como ausente.`);
+      return null;
+    }
+    return found.length === 1 ? found[0] : null;
+  }
+
+  // Los dos tags del item <key> actualmente mostrado, o null si su fila no
+  // está montada. La fila (row) sigue siendo la prueba de que ESE item es el
+  // que se está mostrando (ver SELECTORS.cinemaRoot); los tags en sí ya no se
+  // buscan dentro de ella porque TikTok los sacó de la fila (ver nota en
+  // SELECTORS.repostTag) y se buscan en toda la raíz del reproductor.
   function readRepostTags(key) {
     const row = getCurrentRow(key);
     if (!row) return null;
+    const root = getCinemaRoot();
+    if (!root) return null;
     return {
       row,
-      tag: row.querySelector(SELECTORS.repostTag),
-      action: row.querySelector(SELECTORS.repostActionTag)
+      tag: singleMatch(root, SELECTORS.repostTag),
+      action: singleMatch(root, SELECTORS.repostActionTag)
     };
   }
 
-  // "reposted" si la fila tiene alguno de los dos tags, "notReposted" si no
-  // tiene ninguno, "unknown" si la fila no está: sin fila no se sabe nada, y
-  // nunca se cae a mirar la raíz entera (ahí están las vecinas).
+  // "reposted" si el item tiene alguno de los dos tags, "notReposted" si no
+  // tiene ninguno, "unknown" si su fila no está montada: sin fila no se sabe
+  // nada, aunque los tags en sí se lean de toda la raíz (ver readRepostTags).
   function readRepostState(key) {
     const tags = readRepostTags(key);
     if (!tags) return "unknown";
@@ -1386,16 +1417,22 @@
       }),
 
       // El reproductor tal como lo usa la baja: su raíz, la fila del ID de la
-      // URL (la única donde se lee el estado y se hace el click) con el
-      // estado que leería readRepostState, y cada fila montada con sus tags.
-      // Las vecinas también pueden tenerlos: por eso nunca se mira la raíz
-      // entera. currentRowMatches distinto de 1 deja al código sin fila (no
-      // clickea). tagsOutsideRows cuenta los tags que ninguna fila contiene:
-      // si hay y no hay filas, TikTok cambió el reproductor.
+      // URL (la única que confirma qué item se está mostrando) con el estado
+      // que leería readRepostState, y cada fila montada. repostTag/
+      // repostActionTag por fila cuentan lo que hay DENTRO de esa fila: desde
+      // que TikTok sacó los tags de la fila (recon de diciembre 2026, ver
+      // SELECTORS.repostTag), normalmente dan 0 en todas. tagsOutsideRows
+      // cuenta los que están fuera de cualquier fila: ahí es donde vive el
+      // tag/acción del item activo ahora. currentRowMatches distinto de 1
+      // deja al código sin fila (no clickea). currentActionTag usa la misma
+      // búsqueda que la baja real (readRepostTags, con su guarda de
+      // ambigüedad): si hay más de una instancia en la raíz, sale null igual
+      // que en la baja real, aunque tagsOutsideRows cuente más de una.
       cinema: probeSafe(() => {
         const root = getCinemaRoot();
         const urlId = CONTENT_ID_RE.test(location.href) ? contentKey(location.href) : null;
         const current = urlId ? getCurrentRow(urlId) : null;
+        const activeTags = urlId ? readRepostTags(urlId) : null;
         const rowSel = `${SELECTORS.cinemaRoot} [${SELECTORS.cinemaRowAttr}]`;
         const rows = Array.from(document.querySelectorAll(rowSel));
         const count = (node, sel) => node.querySelectorAll(sel).length;
@@ -1428,7 +1465,7 @@
           tagsOutsideRows,
           // El elemento que recibiría el único click en el item actual, y el
           // botón de cerrar que usaría closeCinema.
-          currentActionTag: current ? probeDescribe(current.querySelector(SELECTORS.repostActionTag)) : null,
+          currentActionTag: activeTags ? probeDescribe(activeTags.action) : null,
           exitButton: probeDescribe(findCinemaExit())
         };
       }),
