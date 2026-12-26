@@ -12,10 +12,10 @@ docs don't need their own entry. `docs/project/CHAT_LOG.raw.md` is an automatic,
 included) to the public repository. The owner's TikTok handle was removed from this log first.
 
 **Done:** Committed the pending repost-tag fix and docs on `feat/paid-unlock`; pushed it together with
-`fix/repost-tag-overlay` (`534f749`) and `fix/report-grid-items-without-tag` (`812dab2`). `main` was not
-changed and no PR was opened.
+`fix/repost-tag-overlay` (`534f749`) and `fix/report-grid-items-without-tag` (`812dab2`). `main` was then
+fast-forwarded to `534f749` (v1.2.1, tests passing) with the owner's OK. No PR was opened.
 
-**Next:** Merge the v1.2.1 fix into `main`, which still holds v1.2.0.
+**Next:** Follow up on the rescue-queue report; v1.3.0 stays paused on the payment gateway.
 
 ## 2026-12-26 — Rescue-queue complaint received after v1.2.1 went live
 

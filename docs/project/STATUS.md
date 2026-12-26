@@ -6,7 +6,7 @@ v1.2.0 was live on `main` but **broken for users since TikTok restructured Cinem
 repost-tag/repost-action-tag elements moved out of the per-item row, so the extension found 0 reposts to
 remove. **Root cause confirmed live on the owner's real account, fixed, and packaged as v1.2.1**
 (`fix/repost-tag-overlay`, commit `534f749`, built from `main`, zero payment code) —
-**v1.2.1 is live on the Chrome Web Store** (listing updated 2026-12-17). Pushed to `origin`, not merged to `main`.
+**v1.2.1 is live on the Chrome Web Store** (listing updated 2026-12-17). Merged to `main` and pushed on 2026-12-26.
 A comment from about 2026-12-22 still reports everything going to rescue: see the open `ERRORS.md` entry.
 
 **v1.3.0 (paid unlock)** is implemented on `feat/paid-unlock` and still **paused until the owner has the
@@ -21,8 +21,8 @@ repost-tag fix since it shares the same bug.
 A separate branch, `fix/repost-tag-overlay` (from `main`, no paid-unlock code), carries the same fix
 (`534f749`) and is what the v1.2.1 zip was built from.
 
-All three branches are on `origin` (public repository) since 2026-12-26. None is merged to `main`, which
-still holds v1.2.0.
+All three branches are on `origin` (public repository) since 2026-12-26. `main` was
+fast-forwarded to `534f749` (v1.2.1); the other two branches are not merged.
 
 ## Done
 
