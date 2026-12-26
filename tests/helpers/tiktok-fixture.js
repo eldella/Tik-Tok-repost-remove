@@ -18,9 +18,15 @@
 // - Un click sintético en un <a> de la grilla abre el reproductor: la URL pasa
 //   a /@creador/video/<id> y se monta [aria-modal="true"] con la fila actual
 //   y sus vecinas ([data-cinema-mode-snap-row="<id>"], data-index inestable).
-// - Si el video está compartido, su fila tiene [data-e2e="repost-tag"] y
-//   [data-e2e="repost-action-tag"]; si no, no tiene ninguno. El texto del tag
-//   varía ("Lo compartiste", "2 lo compartió") y no sirve de señal.
+// - Si el item ACTIVO (el de la URL) está compartido, el reproductor tiene en
+//   algún lado [data-e2e="repost-tag"] y [data-e2e="repost-action-tag"]; si
+//   no, no tiene ninguno. El texto del tag varía ("Lo compartiste", "2 lo
+//   compartió") y no sirve de señal. Recon en vivo de diciembre 2026: estos
+//   dos YA NO están anidados dentro de la fila del item
+//   ([data-cinema-mode-snap-row]); TikTok los sacó a una capa compartida del
+//   reproductor, y solo existe UNA instancia de cada uno a la vez (la del
+//   item activo, nunca la de una vecina). El fixture los modela en
+//   player.tagsLayer (syncActiveTags), no en cada fila.
 // - Un click sintético en repost-action-tag alterna el estado en el servidor
 //   ~170 ms después, sin diálogo ni aviso: los tags desaparecen (o vuelven).
 // - "Next video" ignora clicks sintéticos; ArrowDown y Escape sintéticos no
@@ -92,7 +98,11 @@ const DEFAULTS = {
   repostTabDelayMs: 0,
   // Un <button>"Eliminar" en el perfil de fondo, para detectar búsquedas de
   // confirmación que no se limitan al diálogo.
-  decoyConfirmButton: false
+  decoyConfirmButton: false,
+  // No visto en vivo: simula que aparece más de una instancia del tag/acción
+  // del item activo en la raíz del reproductor (ambiguo). Sirve para probar
+  // que content.js no clickea ninguna cuando no puede saber cuál es la real.
+  duplicateActiveTag: false
 };
 
 // Solo el texto de la pestaña de reposts, "Compartidos", y el de cerrar se
@@ -524,16 +534,12 @@ function createTikTok(window, options = {}) {
   let player = null;
   let dialog = null;
 
-  function renderTags(container, item) {
-    if (!item.reposted) {
-      container.replaceChildren();
-      return;
-    }
-    const text = item.tagText || (item.tagVariant === "mine" ? L.myRepost : L.othersRepost);
-    // Cadena vista en vivo: repost-tag > div > DivPriorityTagsContainer, y
-    // repost-action-tag > TUXTooltip-reference > DivPriorityTagsContainer.
-    // Ninguno es <button> ni tiene role/aria; solo cursor:pointer.
-    container.replaceChildren(
+  // Un par (tag, action) suelto, como lo monta TikTok ahora (recon en vivo,
+  // diciembre 2026): ya no van dentro de ninguna fila. "duplicate" los
+  // repite tal cual (mismo item) para simular el caso ambiguo que el código
+  // real trata como "ausente" (ver SELECTORS.repostTag / singleMatch).
+  function renderTagPair(text, duplicate = false) {
+    const pair = () => [
       el(
         "div",
         {},
@@ -545,10 +551,27 @@ function createTikTok(window, options = {}) {
         )
       ),
       el("div", { class: "TUXTooltip-reference" }, el("div", { "data-e2e": "repost-action-tag", class: cls("TagChipContainer") }, svgIcon()))
-    );
+    ];
+    return duplicate ? [...pair(), ...pair()] : pair();
   }
 
-  const tagsContainerOf = (row) => row.querySelector('[class*="DivPriorityTagsContainer"]');
+  // El tag/acción del item ACTIVO (el que muestra la URL), redibujado cada
+  // vez que se abre un item o cambia su estado. En vivo solo existe UNA
+  // instancia en toda la raíz a la vez, nunca una por vecina (ver nota en
+  // SELECTORS.repostTag): por eso esto vive en una capa compartida del
+  // reproductor, no adentro de cada fila. opts.duplicateActiveTag simula el
+  // caso (no visto en vivo) de que aparezca más de una instancia a la vez,
+  // para probar que el código real no clickea ninguna cuando es ambiguo.
+  function syncActiveTags() {
+    if (!player || !player.tagsLayer) return;
+    const item = server.get(currentId());
+    if (!item || !item.reposted) {
+      player.tagsLayer.replaceChildren();
+      return;
+    }
+    const text = item.tagText || (item.tagVariant === "mine" ? L.myRepost : L.othersRepost);
+    player.tagsLayer.replaceChildren(...renderTagPair(text, !!opts.duplicateActiveTag));
+  }
 
   function buildRow(item, position) {
     const media =
@@ -559,10 +582,10 @@ function createTikTok(window, options = {}) {
             { class: cls("DivVideoContainer") },
             el("video", { src: `blob:https://www.tiktok.com/${hash(item.id)}-0000-4000-8000-${item.id.slice(-12)}`, playsinline: true, loop: true })
           );
-    const tags = el("div", { class: cls("DivPriorityTagsContainer") });
-    renderTags(tags, item);
-    // 11 niveles entre repost-tag y la fila, como en vivo. Ningún <a> de la
-    // fila lleva el id del video: el único enlace fila-id es el atributo.
+    // Ningún <a> de la fila lleva el id del video: el único enlace fila-id
+    // es el atributo data-cinema-mode-snap-row. El tag/acción de compartido
+    // YA NO está acá (ver syncActiveTags): vive en una capa compartida del
+    // reproductor, no en cada fila.
     return el(
       "div",
       { class: "css-wgopqr", "data-cinema-mode-snap-row": item.id, "data-index": String(position) },
@@ -594,7 +617,6 @@ function createTikTok(window, options = {}) {
                       el("a", { "data-e2e": "cinema-creator-avatar", href: `/@${item.creator}` }, el("span", { "data-e2e": "video-author-avatar" }, item.creator)),
                       el("button", { "data-e2e": "cinema-video-info-follow", type: "button" }, L.follow)
                     ),
-                    el("div", { class: cls("DivOverlayBottomLeadingTagsContainer") }, tags),
                     el("div", { "data-e2e": "video-desc" }, item.desc.replace(/#\w+/g, "").trim() + " ", el("a", { href: "/tag/fyp" }, "#fyp"))
                   )
                 )
@@ -608,6 +630,9 @@ function createTikTok(window, options = {}) {
 
   function mountPlayerShell() {
     const swiper = el("div", { class: cls("DivCinemaModeSwiper") });
+    // Capa compartida para el tag/acción de compartido del item activo (ver
+    // syncActiveTags): hermana de la fila, no su hija, como se vio en vivo.
+    const tagsLayer = el("div", { "data-e2e": "anchoring-description-layer", class: cls("DivBottomVideoInfoRoot") });
     // Una sola barra de acciones y una sola navegación para todo el
     // reproductor, sobre el video actual.
     const root = el(
@@ -622,6 +647,7 @@ function createTikTok(window, options = {}) {
           el("button", { "data-e2e": "cinema-mode-exit", "aria-label": L.close, type: "button" }, svgIcon())
         ),
         swiper,
+        tagsLayer,
         el(
           "section",
           { class: cls("SectionActionBarContainer") },
@@ -640,7 +666,7 @@ function createTikTok(window, options = {}) {
       )
     );
     document.body.append(root);
-    player = { root, swiper, rows: new Map(), queue: [], index: 0, generation: 0 };
+    player = { root, swiper, tagsLayer, rows: new Map(), queue: [], index: 0, generation: 0 };
   }
 
   function neighbours(queue, index) {
@@ -686,6 +712,10 @@ function createTikTok(window, options = {}) {
       player.swiper.append(rows[position]);
     });
     record("open", { id: item.id, rows: windowItems.map((it) => it.id) });
+    // El tag/acción de la URL actual, en la capa compartida. Si su fila
+    // todavía no montó (rowDelayMs), getCurrentRow(key) en content.js sigue
+    // sin encontrarla y no los usa igual: el tag solo no alcanza.
+    syncActiveTags();
 
     if (item.rowDelayMs > 0) {
       const position = windowItems.indexOf(item);
@@ -745,8 +775,7 @@ function createTikTok(window, options = {}) {
     const delay = item.toggleDelayMs == null ? opts.toggleDelayMs : item.toggleDelayMs;
     later(delay, () => {
       item.reposted = !item.reposted;
-      const row = player && player.rows.get(item.id);
-      if (row) renderTags(tagsContainerOf(row), item);
+      syncActiveTags();
       record("toggle-applied", { id: item.id, reposted: item.reposted });
     });
   }
@@ -770,7 +799,9 @@ function createTikTok(window, options = {}) {
   }
 
   function onToggle(node, event) {
-    const id = rowIdOf(node);
+    // El tag/acción ya no está dentro de ninguna fila (ver syncActiveTags):
+    // su id es siempre el de la URL actual, nunca el de una vecina.
+    const id = currentId();
     const entry = { id, currentId: currentId(), isTrusted: event.isTrusted, dialogOpen: !!dialog, at: window.Date.now() - t0 };
     server.toggleLog.push(entry);
     record("toggle-click", { id, currentId: entry.currentId });
@@ -808,7 +839,7 @@ function createTikTok(window, options = {}) {
     // un test pueda exigir que la extensión no toque nada mientras tanto.
     if (dialog) record("click-outside-dialog", { e2e: (hit("[data-e2e]") || target).getAttribute("data-e2e") });
     if ((node = hit('[data-e2e="repost-action-tag"]'))) return onToggle(node, event);
-    if ((node = hit('[data-e2e="repost-tag"]'))) return record("repost-tag-click", { id: rowIdOf(node) });
+    if (hit('[data-e2e="repost-tag"]')) return record("repost-tag-click", { id: currentId() });
     if (hit('[data-e2e="cinema-mode-exit"]')) return closePlayer();
     // Solo un click real navega (en vivo, y con ~2 s de retraso en la URL).
     // jsdom no puede generar clicks confiables, así que acá nunca navega.

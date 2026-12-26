@@ -24,10 +24,18 @@ const gridAnchors = (h) =>
   $$(h, '[data-e2e="user-repost-item-list"] [data-e2e="user-repost-item"] a[href]');
 const currentRow = (h) =>
   $(h, `[aria-modal="true"] [data-cinema-mode-snap-row="${h.tiktok.currentId()}"]`);
-const tagsIn = (row) => ({
-  tag: row.querySelectorAll('[data-e2e="repost-tag"]').length,
-  action: row.querySelectorAll('[data-e2e="repost-action-tag"]').length
-});
+// Cuenta de tags dentro de un nodo cualquiera (una fila, para confirmar que
+// ninguna los anida más) o en toda la página (h) para encontrar el par del
+// item activo, que ya no vive en ninguna fila (recon de diciembre 2026).
+const tagsIn = (nodeOrHarness) => {
+  const root = nodeOrHarness && nodeOrHarness.document ? nodeOrHarness.document : nodeOrHarness;
+  return {
+    tag: root.querySelectorAll('[data-e2e="repost-tag"]').length,
+    action: root.querySelectorAll('[data-e2e="repost-action-tag"]').length
+  };
+};
+const activeTag = (h) => $(h, '[aria-modal="true"] [data-e2e="repost-tag"]');
+const activeActionTag = (h) => $(h, '[aria-modal="true"] [data-e2e="repost-action-tag"]');
 
 // Abre el item n de la grilla de reposts (ya poblada) con un click sintético.
 async function openItem(h, n) {
@@ -94,14 +102,13 @@ test("a synthetic grid click opens Cinema Mode on that item with its neighbours 
   const row = currentRow(h);
   assert.equal(row.getAttribute("data-index"), "1");
   assert.equal(row.querySelectorAll("video").length, 1);
-  assert.deepEqual(tagsIn(row), { tag: 1, action: 1 });
-  // Las vecinas también están compartidas: un query sobre toda la raíz del
-  // modal encuentra tres tags, y el primero no es el del video actual.
-  assert.equal(root.querySelectorAll('[data-e2e="repost-tag"]').length, 3);
-  assert.notEqual(root.querySelector('[data-e2e="repost-tag"]').closest("[data-cinema-mode-snap-row]"), row);
-  // El texto del tag cambia de un video a otro.
-  const texts = new Set(Array.from(root.querySelectorAll('[data-e2e="repost-tag"]'), (n) => n.textContent));
-  assert.deepEqual(texts, new Set(["Lo compartiste", "2 lo compartió"]));
+  // Recon en vivo de diciembre 2026: el tag/acción de compartido ya no está
+  // anidado en ninguna fila (ni la actual ni sus vecinas, aunque las dos
+  // también estén compartidas); hay una sola instancia en toda la raíz, la
+  // del item activo.
+  assert.deepEqual(tagsIn(row), { tag: 0, action: 0 });
+  assert.deepEqual(tagsIn(h), { tag: 1, action: 1 });
+  assert.equal(activeTag(h).textContent, "2 lo compartió");
   // El perfil sigue montado detrás, con su botón de compartir.
   assert.equal(gridAnchors(h).length, 5);
   assert.ok($(h, 'button[data-e2e="share-btn"]'));
@@ -113,17 +120,16 @@ test("one synthetic click on the action tag removes the repost ~170 ms later, wi
   const id = h.tiktok.server.reposts[0].id;
   await openItem(h, 0);
 
-  syntheticClick(currentRow(h).querySelector('[data-e2e="repost-action-tag"]'));
+  syntheticClick(activeActionTag(h));
   await h.advance(169);
   assert.equal(h.tiktok.server.isReposted(id), true);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 1, action: 1 });
+  assert.deepEqual(tagsIn(h), { tag: 1, action: 1 });
 
   await h.advance(1);
   assert.equal(h.tiktok.server.isReposted(id), false);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 0, action: 0 });
-  // La vecina no se tocó.
-  const neighbour = $(h, `[data-cinema-mode-snap-row="${h.tiktok.server.reposts[1].id}"]`);
-  assert.deepEqual(tagsIn(neighbour), { tag: 1, action: 1 });
+  assert.deepEqual(tagsIn(h), { tag: 0, action: 0 });
+  // La vecina no se tocó (y nunca tuvo tag propio: ver arriba).
+  assert.equal(h.tiktok.server.isReposted(h.tiktok.server.reposts[1].id), true);
   assert.equal($$(h, '[role="dialog"], [aria-modal="true"]').length, 1);
   assert.deepEqual(h.tiktok.server.toggleLog.map(({ id: rowId, currentId }) => ({ rowId, currentId })), [
     { rowId: id, currentId: id }
@@ -135,13 +141,13 @@ test("the action tag is a toggle: a second click before it disappears re-adds th
   const id = h.tiktok.server.reposts[0].id;
   await openItem(h, 0);
 
-  const tag = currentRow(h).querySelector('[data-e2e="repost-action-tag"]');
+  const tag = activeActionTag(h);
   syntheticClick(tag);
   syntheticClick(tag);
   await h.advance(200);
   assert.equal(h.tiktok.toggleClicks(id), 2);
   assert.equal(h.tiktok.server.isReposted(id), true);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 1, action: 1 });
+  assert.deepEqual(tagsIn(h), { tag: 1, action: 1 });
 });
 
 test("Next, ArrowDown and Escape ignore synthetic input; the exit button closes the player", async (t) => {
@@ -172,7 +178,7 @@ test("the grid keeps a removed item until the page is reloaded", async (t) => {
   const h = await reposts(t);
   const id = h.tiktok.server.reposts[0].id;
   await openItem(h, 0);
-  syntheticClick(currentRow(h).querySelector('[data-e2e="repost-action-tag"]'));
+  syntheticClick(activeActionTag(h));
   await h.advance(200);
   syntheticClick($(h, '[data-e2e="cinema-mode-exit"]'));
   await h.advance(h.tiktok.options.closeDelayMs);
@@ -229,10 +235,10 @@ test("failure mode: a row that never flips keeps its tags", async (t) => {
   const h = await reposts(t, { items });
   await openItem(h, 0);
 
-  syntheticClick(currentRow(h).querySelector('[data-e2e="repost-action-tag"]'));
+  syntheticClick(activeActionTag(h));
   await h.advance(4000);
   assert.equal(h.tiktok.server.isReposted(items[0].id), true);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 1, action: 1 });
+  assert.deepEqual(tagsIn(h), { tag: 1, action: 1 });
   assert.equal(h.tiktok.toggleClicks(items[0].id), 1);
 });
 
@@ -274,7 +280,7 @@ test("failure mode: stale grid entries open without repost tags", async (t) => {
   await openItem(h, 0);
 
   assert.equal(h.tiktok.server.isReposted(items[0].id), false);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 0, action: 0 });
+  assert.deepEqual(tagsIn(h), { tag: 0, action: 0 });
 });
 
 test("UI changed: the reposts tab can be missing entirely", async (t) => {
@@ -311,7 +317,7 @@ test("confirm-dialog variant: the flip waits for the dialog's confirm button", a
   const id = h.tiktok.server.reposts[0].id;
   await openItem(h, 0);
 
-  syntheticClick(currentRow(h).querySelector('[data-e2e="repost-action-tag"]'));
+  syntheticClick(activeActionTag(h));
   await h.advance(150);
   const dialogs = $$(h, '[role="dialog"]');
   assert.equal(dialogs.length, 2);
@@ -320,7 +326,7 @@ test("confirm-dialog variant: the flip waits for the dialog's confirm button", a
   await h.advance(1000);
   assert.equal(h.tiktok.server.isReposted(id), true);
   // Un click fuera del diálogo mientras está abierto queda marcado.
-  syntheticClick(currentRow(h).querySelector('[data-e2e="repost-action-tag"]'));
+  syntheticClick(activeActionTag(h));
   assert.deepEqual(h.tiktok.eventsOf("click-outside-dialog").map((e) => e.e2e), ["repost-action-tag"]);
   assert.deepEqual(h.tiktok.server.toggleLog.map((e) => e.dialogOpen), [false, true]);
   await h.advance(150);
@@ -329,6 +335,6 @@ test("confirm-dialog variant: the flip waits for the dialog's confirm button", a
   syntheticClick(confirm);
   await h.advance(170);
   assert.equal(h.tiktok.server.isReposted(id), false);
-  assert.deepEqual(tagsIn(currentRow(h)), { tag: 0, action: 0 });
+  assert.deepEqual(tagsIn(h), { tag: 0, action: 0 });
   assert.equal(h.tiktok.dialogOpen(), false);
 });
